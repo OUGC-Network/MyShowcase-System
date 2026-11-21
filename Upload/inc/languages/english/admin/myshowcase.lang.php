@@ -329,4 +329,7 @@ $l = [
     'setting_myshowcase_exports_directory' => 'Folder for stored exports',
     'setting_myshowcase_exports_directory_desc' => 'A folder inside the forum folder, relative to it, for example uploads/myshowcase/exports. Leave it empty for that default. The folder must be used for MyShowcase exports only: it may hold export files, the plugin\'s .htaccess and an index page, and nothing else. Absolute paths, .. segments and folders outside the forum folder are refused.',
     'myshowcase_exports_directory_save_error' => 'The folder for stored exports was not saved. It must be a folder inside the forum folder that is used for MyShowcase exports only. The previous value is kept.',
+    'myshowcase_system_health_chmod_exports_directory' => 'MyShowcase exports folder',
+    'myshowcase_system_health_chmod_uploads_directory' => 'MyShowcase uploads for {1} (attachments and file fields)',
+    'myshowcase_system_health_chmod_showcase_fallback' => 'Showcase #{1}',
 ];

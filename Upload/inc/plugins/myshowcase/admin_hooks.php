@@ -41,6 +41,81 @@ function admin_config_settings_begin(): void
 }
 
 /**
+ * Adds MyShowcase folders that must be writable to the System Health file-permissions table.
+ */
+function admin_tools_system_health_output_chmod_list(): void
+{
+    global $table;
+    global $lang;
+    global $errors;
+    global $mybb;
+
+    loadLanguage();
+
+    $appendDirectoryRow = static function (
+        string $label,
+        string $relativeDisplayPath,
+        string $absolutePath
+    ) use ($table, $lang, &$errors): void {
+        if (is_writable($absolutePath)) {
+            $status = "<span style=\"color: green;\">{$lang->writable}</span>";
+        } else {
+            $status = "<strong><span style=\"color: #C00\">{$lang->not_writable}</span></strong><br />{$lang->please_chmod_777}";
+            ++$errors;
+        }
+
+        $table->construct_cell($label);
+        $table->construct_cell($relativeDisplayPath);
+        $table->construct_cell($status);
+        $table->construct_row();
+    };
+
+    $exportsRelative = ExportsStorage::normalizeDirectory(
+        (string)($mybb->settings[ExportsStorage::SETTING] ?? '')
+    ) ?? ExportsStorage::DEFAULT_DIRECTORY;
+
+    $appendDirectoryRow(
+        '<strong>' . htmlspecialchars_uni($lang->myshowcase_system_health_chmod_exports_directory) . '</strong>',
+        './' . $exportsRelative,
+        mk_path_abs($exportsRelative)
+    );
+
+    $uploadsByPath = [];
+
+    foreach (showcaseGet(queryFields: ['name', 'attachments_uploads_path']) as $showcaseId => $showcaseData) {
+        $relativePath = trim(str_replace('\\', '/', (string)($showcaseData['attachments_uploads_path'] ?? '')));
+
+        if ($relativePath === '') {
+            continue;
+        }
+
+        $relativePath = ltrim($relativePath, '/');
+        $showcaseName = trim((string)($showcaseData['name'] ?? ''));
+
+        if ($showcaseName === '') {
+            $showcaseName = $lang->sprintf($lang->myshowcase_system_health_chmod_showcase_fallback, $showcaseId);
+        }
+
+        $uploadsByPath[$relativePath][] = htmlspecialchars_uni($showcaseName);
+    }
+
+    ksort($uploadsByPath);
+
+    foreach ($uploadsByPath as $relativePath => $showcaseNames) {
+        $label = $lang->sprintf(
+            $lang->myshowcase_system_health_chmod_uploads_directory,
+            htmlspecialchars_uni(implode(', ', $showcaseNames))
+        );
+
+        $appendDirectoryRow(
+            '<strong>' . $label . '</strong>',
+            './' . $relativePath,
+            mk_path_abs($relativePath)
+        );
+    }
+}
+
+/**
  * Checks the exports folder setting before the settings are written. A valid value is saved in its normalized form; an
  * invalid one keeps the value that is stored now and the form says why. Other settings are not touched.
  */
