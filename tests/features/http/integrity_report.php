@@ -5,7 +5,7 @@ declare(strict_types=1);
 /*
  * The read-only integrity report (B9b). Run from the board root; it never writes, never deletes, and prints one JSON object:
  *
- *   orphans  (the harness requires zero for these five):
+ *   orphans  (the harness requires zero for every listed kind):
  *     attachments_without_parent   an attachment whose entry is missing, whose comment is missing, or that has neither an entry, a
  *                                  comment nor a post hash (an upload that was never attached)
  *     field_values_orphans         a field value whose field row or whose entry row is missing
@@ -63,9 +63,13 @@ foreach (array_keys($showcases) as $showcaseId) {
 $commentIds = $ids('myshowcase_comments', 'comment_id');
 $attachmentIds = $ids('myshowcase_attachments', 'attachment_id');
 $fieldIds = $ids('myshowcase_fields', 'field_id');
+$folderIds = $db->table_exists('myshowcase_folders') ? $ids('myshowcase_folders', 'folder_id') : [];
+$userIds = $ids('users', 'uid');
 
 $orphans = ['attachments_without_parent' => [], 'field_values_orphans' => [], 'attachments_without_file' => [],
-    'files_without_row' => [], 'history_without_parent' => []];
+    'files_without_row' => [], 'history_without_parent' => [], 'folder_entries_without_folder' => [],
+    'folder_entries_without_entry' => [], 'folders_without_showcase' => [], 'folders_without_user' => [],
+    'folder_invalid_owner' => [], 'folder_entries_wrong_showcase' => []];
 
 $names = [];
 $query = $db->simple_select('myshowcase_attachments', 'attachment_id, showcase_id, entry_id, comment_id, post_hash, file_name, thumbnail_name');
@@ -156,6 +160,70 @@ $query = $db->simple_select('myshowcase_comments_history', 'comment_history_id, 
 while ($row = $db->fetch_array($query)) {
     if (!isset($commentIds[(string)$row['comment_id']])) {
         $orphans['history_without_parent'][] = 'comment_history:' . (int)$row['comment_history_id'];
+    }
+}
+
+if ($db->table_exists('myshowcase_folder_entries') && $db->table_exists('myshowcase_folders')) {
+    $query = $db->simple_select('myshowcase_folder_entries', 'folder_entry_id, folder_id, entry_id');
+
+    while ($row = $db->fetch_array($query)) {
+        $folder_entry_id = (int)$row['folder_entry_id'];
+        $folder_id = (int)$row['folder_id'];
+        $entry_id = (int)$row['entry_id'];
+
+        if (!isset($folderIds[(string)$folder_id])) {
+            $orphans['folder_entries_without_folder'][] = $folder_entry_id;
+            continue;
+        }
+
+        $folder = $db->fetch_array(
+            $db->simple_select('myshowcase_folders', 'showcase_id, user_id', "folder_id='{$folder_id}'", ['limit' => 1])
+        );
+
+        if (!$folder) {
+            continue;
+        }
+
+        $sid = (int)$folder['showcase_id'];
+        $owner = (int)$folder['user_id'];
+
+        if (!isset($showcases[$sid])) {
+            $orphans['folders_without_showcase'][] = $folder_id;
+        }
+
+        if ($owner <= 0) {
+            $orphans['folder_invalid_owner'][] = $folder_id;
+        } elseif (!isset($userIds[(string)$owner])) {
+            $orphans['folders_without_user'][] = $folder_id;
+        }
+
+        if (!isset($entryIds[$sid][(string)$entry_id])) {
+            $orphans['folder_entries_without_entry'][] = $folder_entry_id;
+
+            if ($entry_id > 0) {
+                foreach (array_keys($showcases) as $otherSid) {
+                    if ($otherSid !== $sid && isset($entryIds[$otherSid][(string)$entry_id])) {
+                        $orphans['folder_entries_wrong_showcase'][] = $folder_entry_id;
+
+                        break;
+                    }
+                }
+            }
+        }
+
+        if (!isset($folderSeen[$folder_id])) {
+            $folderSeen[$folder_id] = true;
+
+            if (!isset($showcases[$sid])) {
+                $orphans['folders_without_showcase'][] = $folder_id;
+            }
+
+            if ($owner <= 0) {
+                $orphans['folder_invalid_owner'][] = $folder_id;
+            } elseif (!isset($userIds[(string)$owner])) {
+                $orphans['folders_without_user'][] = $folder_id;
+            }
+        }
     }
 }
 

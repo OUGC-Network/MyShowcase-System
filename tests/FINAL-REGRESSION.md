@@ -86,6 +86,7 @@ Each prints its own summary line; exit code 0 is the pass criterion for all runn
 | A16 | `tests/status/strings.py` (B8b) | `python3 tests/status/strings.py` | `N passed, M failed (strings, K checks)` |
 | A17 | `tests/status/legacy.py` (LEG) | `python3 tests/status/legacy.py` | `N passed, M failed (legacy, K checks)` |
 | A18 | `tests/status/acp_moderator_delete.py` (static check of the ACP moderator delete, NEW5B item 22) | `python3 tests/status/acp_moderator_delete.py` | `N passed, M failed (acp_moderator_delete, K checks)` |
+| A19 | `tests/folders/run.php` (T5 Batch 1 folder schema and visibility guards) | `php tests/folders/run.php` | `N passed, M failed` |
 
 ## B. Board runners (one board per run, one engine per run)
 

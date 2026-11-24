@@ -54,6 +54,7 @@ FREE = [
     ('tests/status/strings.py', 'py'),
     ('tests/status/legacy.py', 'py'),
     ('tests/status/acp_moderator_delete.py', 'py'),
+    ('tests/folders/run.php', 'php'),
 ]
 
 ALL = ['sqlite', 'mysql', 'pgsql']
