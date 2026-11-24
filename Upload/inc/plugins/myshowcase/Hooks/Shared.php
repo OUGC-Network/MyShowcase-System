@@ -15,6 +15,7 @@ declare(strict_types=1);
 
 namespace MyShowcase\Hooks\Shared;
 
+use MyShowcase\Repository\FoldersRepository;
 use MyShowcase\Util\BuildShowcase;
 use UserDataHandler;
 
@@ -52,6 +53,33 @@ function datahandler_user_delete_content(UserDataHandler &$dataHandler): UserDat
             $showcase->context->entries_manager->deleteEntry($entry_id);
         }
     }
+
+    return $dataHandler;
+}
+
+/**
+ * Deletes folder ownership when a user account is removed. Runs only from {@see UserDataHandler::delete_user()} after the user row
+ * is gone; content-only deletion uses {@see datahandler_user_delete_content()} and must not remove folders.
+ */
+function datahandler_user_delete_end(UserDataHandler &$dataHandler): UserDataHandler
+{
+    $delete_uids = $dataHandler->delete_uids;
+
+    if (is_array($delete_uids)) {
+        $userIDs = $delete_uids;
+    } else {
+        $userIDs = explode(',', is_string($delete_uids) ? $delete_uids : '');
+    }
+
+    $userIDs = array_values(array_filter(array_map('intval', $userIDs), static fn(int $uid): bool => $uid > 0));
+
+    if ($userIDs === []) {
+        return $dataHandler;
+    }
+
+    global $db;
+
+    (new FoldersRepository($db))->deleteForUsers($userIDs);
 
     return $dataHandler;
 }

@@ -29,6 +29,7 @@ use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Repository\CommentsRepository;
 use MyShowcase\Repository\EntriesRepository;
 use MyShowcase\Repository\FieldValuesRepository;
+use MyShowcase\Repository\FoldersRepository;
 use MyShowcase\Repository\ModeratorsRepository;
 use MyShowcase\Repository\PermissionsRepository;
 use MyShowcase\Service\SchemaManager;
@@ -189,6 +190,8 @@ function showcaseDelete(int $showcase_id): bool
     $db->delete_query('myshowcase_subscriptions', "showcase_id='{$showcase_id}'");
 
     (new FieldValuesRepository($db))->deleteForShowcase((int)$showcase_id);
+
+    (new FoldersRepository($db))->deleteForShowcase((int)$showcase_id);
 
     if (showcaseDataTableExists($showcase_id)) {
         showcaseDataTableDrop($showcase_id);

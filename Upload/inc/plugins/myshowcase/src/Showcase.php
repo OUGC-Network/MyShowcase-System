@@ -24,6 +24,7 @@ use MyShowcase\Event\Event\EntryDeletedEvent;
 use MyShowcase\Event\EventDispatcher;
 use MyShowcase\Event\Listener\EntryDeletedAttachmentListener;
 use MyShowcase\Event\Listener\EntryDeletedCommentListener;
+use MyShowcase\Event\Listener\EntryDeletedFolderListener;
 use MyShowcase\Event\Listener\EntryDeletedSubscriptionListener;
 use MyShowcase\Routing\Routing;
 use MyShowcase\Service\AttachmentsManager;
@@ -206,6 +207,7 @@ class Showcase
                 new EntryDeletedCommentListener($this->context),
                 new EntryDeletedAttachmentListener($this->context),
                 new EntryDeletedSubscriptionListener($this->context),
+                new EntryDeletedFolderListener($this->context),
             ] as $listener
         ) {
             $this->context->event_dispatcher->addListener(EntryDeletedEvent::NAME, $listener);
