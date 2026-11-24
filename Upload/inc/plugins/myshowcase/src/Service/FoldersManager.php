@@ -49,6 +49,10 @@ class FoldersManager
         return $this->withShowcaseLock(
             $showcase_id,
             function (array $settings) use ($showcase_id, $owner_user_id, $name, $description, $visibility): int|false {
+                if (!$this->folders->userExists($owner_user_id)) {
+                    return false;
+                }
+
                 $max = (int)($settings['folders_max_per_user'] ?? 0);
 
                 if ($max > 0 && $this->folders->countForOwner($showcase_id, $owner_user_id) >= $max) {
@@ -82,13 +86,7 @@ class FoldersManager
         string $description,
         int $visibility
     ): bool {
-        $folder = $this->folders->queryFolder(
-            ["folder_id='{$folder_id}'", "showcase_id='{$this->context->showcase->showcase_id}'", "user_id='{$owner_user_id}'"]
-        );
-
-        if ($folder === []) {
-            return false;
-        }
+        $showcase_id = (int)$this->context->showcase->showcase_id;
 
         $name = trim($name);
 
@@ -97,14 +95,32 @@ class FoldersManager
             return false;
         }
 
-        $this->folders->updateFolder($folder_id, [
-            'name' => $name,
-            'description' => $description,
-            'visibility' => $visibility,
-            'update_dateline' => $this->folders->now(),
-        ]);
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $_settings) use ($folder_id, $owner_user_id, $showcase_id, $name, $description, $visibility): bool {
+                $folder = $this->folders->queryFolder(
+                    [
+                        "folder_id='{$folder_id}'",
+                        "showcase_id='{$showcase_id}'",
+                        "user_id='{$owner_user_id}'",
+                    ],
+                    'folder_id'
+                );
 
-        return true;
+                if ($folder === []) {
+                    return false;
+                }
+
+                $this->folders->updateFolder($folder_id, [
+                    'name' => $name,
+                    'description' => $description,
+                    'visibility' => $visibility,
+                    'update_dateline' => $this->folders->now(),
+                ]);
+
+                return true;
+            }
+        );
     }
 
   /**
@@ -183,13 +199,19 @@ class FoldersManager
             return true;
         }
 
+        $normalized = array_map('intval', $folder_ids);
+
+        if (count($normalized) !== count(array_unique($normalized))) {
+            return false;
+        }
+
         return $this->withShowcaseLock(
             $showcase_id,
-            function (array $_settings) use ($folder_ids, $owner_user_id, $showcase_id): bool {
-                $display_order = 0;
-
-                foreach ($folder_ids as $folder_id) {
-                    $folder_id = (int)$folder_id;
+            function (array $_settings) use ($normalized, $owner_user_id, $showcase_id): bool {
+                foreach ($normalized as $folder_id) {
+                    if ($folder_id <= 0) {
+                        return false;
+                    }
 
                     $folder = $this->folders->queryFolder(
                         [
@@ -203,7 +225,11 @@ class FoldersManager
                     if ($folder === []) {
                         return false;
                     }
+                }
 
+                $display_order = 0;
+
+                foreach ($normalized as $folder_id) {
                     $this->folders->updateFolder($folder_id, ['display_order' => $display_order++]);
                 }
 
@@ -212,15 +238,102 @@ class FoldersManager
         );
     }
 
-    public function removeEntryFromFolder(int $folder_id, int $entry_id): bool
+    /**
+     * @param int[] $folder_entry_ids folder_entry_id values in the desired order inside one folder
+     */
+    public function reorderMemberships(int $folder_id, array $folder_entry_ids): bool
     {
-        if (!$this->entries->membershipExists($folder_id, $entry_id)) {
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        if ($folder_entry_ids === []) {
+            return true;
+        }
+
+        $normalized = array_map('intval', $folder_entry_ids);
+
+        if (count($normalized) !== count(array_unique($normalized))) {
             return false;
         }
 
-        $this->entries->deleteMembership($folder_id, $entry_id);
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $_settings) use ($folder_id, $normalized, $showcase_id): bool {
+                $folder = $this->folders->queryFolder(
+                    ["folder_id='{$folder_id}'", "showcase_id='{$showcase_id}'"],
+                    'folder_id'
+                );
 
-        return true;
+                if ($folder === []) {
+                    return false;
+                }
+
+                foreach ($normalized as $folder_entry_id) {
+                    if ($folder_entry_id <= 0) {
+                        return false;
+                    }
+
+                    if ($this->entries->membershipById($folder_entry_id, $folder_id) === []) {
+                        return false;
+                    }
+                }
+
+                $display_order = 0;
+
+                foreach ($normalized as $folder_entry_id) {
+                    $this->entries->updateMembership($folder_entry_id, ['display_order' => $display_order++]);
+                }
+
+                return true;
+            }
+        );
+    }
+
+    /**
+     * @return array<int, array<string, mixed>>
+     */
+    public function listMembershipsOrdered(int $folder_id): array
+    {
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        $folder = $this->folders->queryFolder(
+            ["folder_id='{$folder_id}'", "showcase_id='{$showcase_id}'"],
+            'folder_id'
+        );
+
+        if ($folder === []) {
+            return [];
+        }
+
+        $rows = [];
+
+        foreach ($this->entries->listMemberships($folder_id) as $row) {
+            $rows[(int)$row['folder_entry_id']] = $row;
+        }
+
+        return $rows;
+    }
+
+    public function removeEntryFromFolder(int $folder_id, int $entry_id): bool
+    {
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $_settings) use ($folder_id, $entry_id, $showcase_id): bool {
+                $folder = $this->folders->queryFolder(
+                    ["folder_id='{$folder_id}'", "showcase_id='{$showcase_id}'"],
+                    'folder_id'
+                );
+
+                if ($folder === [] || !$this->entries->membershipExists($folder_id, $entry_id)) {
+                    return false;
+                }
+
+                $this->entries->deleteMembership($folder_id, $entry_id);
+
+                return true;
+            }
+        );
     }
 
     public function getFolderByPublicId(string $public_id): array
@@ -273,21 +386,43 @@ class FoldersManager
     /**
      * @template T
      * @param callable(array): T $callback
-     * @return T
+     * @return T|false
      */
     private function withShowcaseLock(int $showcase_id, callable $callback): mixed
     {
-        $this->folders->begin();
+        $own_transaction = $this->folders->begin();
 
         try {
             $this->folders->lockShowcaseConfig($showcase_id);
             $settings = $this->folders->readFolderSettings($showcase_id);
+
+            if ($settings === [] || !$this->folders->showcaseExists($showcase_id)) {
+                if ($own_transaction) {
+                    $this->folders->rollback();
+                }
+
+                return false;
+            }
+
             $result = $callback($settings);
-            $this->folders->commit();
+
+            if ($result === false) {
+                if ($own_transaction) {
+                    $this->folders->rollback();
+                }
+
+                return false;
+            }
+
+            if ($own_transaction) {
+                $this->folders->commit();
+            }
 
             return $result;
         } catch (\Throwable $exception) {
-            $this->folders->rollback();
+            if ($own_transaction) {
+                $this->folders->rollback();
+            }
 
             throw $exception;
         }

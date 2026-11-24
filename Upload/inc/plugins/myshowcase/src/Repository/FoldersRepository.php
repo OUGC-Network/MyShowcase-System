@@ -14,7 +14,6 @@ use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Service\SchemaManager;
 use MyShowcase\Util\StringUtil;
 
-use function MyShowcase\Plugin\Functions\hooksRun;
 use function MyShowcase\Plugin\Functions\omitEmptyAutoIncrement;
 use function MyShowcase\Plugin\Functions\sanitizeTableFieldValue;
 
@@ -33,6 +32,8 @@ class FoldersRepository
         SchemaManager::ENGINE_SQLITE => 'BEGIN',
     ];
 
+    private int $transaction_depth = 0;
+
     public function __construct(
         private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
         private ?ShowcaseEntity $showcase = null,
@@ -44,8 +45,15 @@ class FoldersRepository
         $this->showcase = $showcase;
     }
 
-    public function begin(): void
+    /** @return bool true when this call opened the outer transaction */
+    public function begin(): bool
     {
+        if ($this->transaction_depth > 0) {
+            ++$this->transaction_depth;
+
+            return false;
+        }
+
         $engine = SchemaManager::engine();
 
         if ($engine === SchemaManager::ENGINE_SQLITE) {
@@ -53,15 +61,32 @@ class FoldersRepository
         } else {
             $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
         }
+
+        $this->transaction_depth = 1;
+
+        return true;
     }
 
     public function commit(): void
     {
-        $this->database->write_query('COMMIT');
+        if ($this->transaction_depth === 0) {
+            return;
+        }
+
+        --$this->transaction_depth;
+
+        if ($this->transaction_depth === 0) {
+            $this->database->write_query('COMMIT');
+        }
     }
 
     public function rollback(): void
     {
+        if ($this->transaction_depth === 0) {
+            return;
+        }
+
+        $this->transaction_depth = 0;
         $this->database->write_query('ROLLBACK');
     }
 
@@ -71,15 +96,10 @@ class FoldersRepository
         $prefix = $this->database->table_prefix;
         $table = $prefix . 'myshowcase_config';
 
-        if (SchemaManager::engine() === SchemaManager::ENGINE_PGSQL) {
-            $this->database->write_query(
-                "SELECT showcase_id FROM {$table} WHERE showcase_id='{$showcase_id}' FOR UPDATE"
-            );
-        } elseif (SchemaManager::engine() === SchemaManager::ENGINE_MYSQL) {
-            $this->database->write_query(
-                "SELECT showcase_id FROM {$table} WHERE showcase_id='{$showcase_id}' FOR UPDATE"
-            );
-        }
+        // PostgreSQL PDO cannot SELECT ... FOR UPDATE through the driver's cursor; a no-op UPDATE locks the row on every engine.
+        $this->database->write_query(
+            "UPDATE {$table} SET showcase_id='{$showcase_id}' WHERE showcase_id='{$showcase_id}'"
+        );
     }
 
     /**
@@ -205,8 +225,6 @@ class FoldersRepository
                 $insert[$field_name] = sanitizeTableFieldValue($data[$field_name], $definition['type']);
             }
         }
-
-        hooksRun('folder_insert', $insert);
 
         return (int)$this->database->insert_query(
             self::TABLE,

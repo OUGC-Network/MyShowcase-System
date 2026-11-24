@@ -18,6 +18,9 @@ readonly class EntryDeletedFolderListener
 
     public function __invoke(EntryDeletedEvent $event): void
     {
-        (new FolderEntriesRepository($this->context->database))->deleteForEntry($event->getEntryID());
+        (new FolderEntriesRepository($this->context->database))->deleteForEntry(
+            $event->getShowcaseID(),
+            $event->getEntryID()
+        );
     }
 }

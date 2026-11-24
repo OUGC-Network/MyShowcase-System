@@ -95,9 +95,64 @@ class FolderEntriesRepository
         );
     }
 
-    public function deleteForEntry(int $entry_id): void
+    public function deleteForEntry(int $showcase_id, int $entry_id): void
     {
-        $this->database->delete_query(self::TABLE, "entry_id='{$entry_id}'");
+        $prefix = $this->database->table_prefix;
+
+        $this->database->write_query(
+            "DELETE FROM {$prefix}" . self::TABLE .
+            " WHERE entry_id='{$entry_id}' AND folder_id IN (" .
+            "SELECT folder_id FROM {$prefix}myshowcase_folders WHERE showcase_id='{$showcase_id}'" .
+            ')'
+        );
+    }
+
+    /**
+     * @return iterable<array>
+     */
+    public function listMemberships(int $folder_id, array|string $fields = 'folder_entry_id, entry_id, display_order', array $options = []): iterable
+    {
+        if (is_array($fields)) {
+            $fields = implode(', ', $fields);
+        }
+
+        $options['order_by'] = $options['order_by'] ?? 'display_order, folder_entry_id';
+        $query = $this->database->simple_select(self::TABLE, $fields, "folder_id='{$folder_id}'", $options);
+
+        while ($row = $this->database->fetch_array($query)) {
+            yield $row;
+        }
+    }
+
+    public function updateMembership(int $folder_entry_id, array $data): void
+    {
+        $update = [];
+
+        foreach ($data as $field_name => $value) {
+            if (!isset(TABLES_DATA[self::TABLE][$field_name])) {
+                continue;
+            }
+
+            $update[$field_name] = sanitizeTableFieldValue($value, TABLES_DATA[self::TABLE][$field_name]['type']);
+        }
+
+        if ($update === []) {
+            return;
+        }
+
+        $this->database->update_query(self::TABLE, $update, "folder_entry_id='{$folder_entry_id}'");
+    }
+
+    public function membershipById(int $folder_entry_id, int $folder_id): array
+    {
+        return $this->database->fetch_array(
+            $this->database->simple_select(
+                self::TABLE,
+                'folder_entry_id, folder_id, entry_id, display_order',
+                "folder_entry_id='{$folder_entry_id}' AND folder_id='{$folder_id}'",
+                ['limit' => 1]
+            )
+        ) ?: [];
     }
 
     public function deleteForFolder(int $folder_id): void
