@@ -46,22 +46,33 @@ class FoldersManager
             return false;
         }
 
-        $public_id = $this->folders->generateUniquePublicId();
-        $display_order = $this->folders->nextDisplayOrder($showcase_id, $owner_user_id);
-        $now = $this->folders->now();
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $settings) use ($showcase_id, $owner_user_id, $name, $description, $visibility): int|false {
+                $max = (int)($settings['folders_max_per_user'] ?? 0);
 
-        return $this->folders->insertFolder([
-            'public_id' => $public_id,
-            'showcase_id' => $showcase_id,
-            'user_id' => $owner_user_id,
-            'name' => $name,
-            'description' => $description,
-            'visibility' => $visibility,
-            'password' => '',
-            'display_order' => $display_order,
-            'dateline' => $now,
-            'update_dateline' => $now,
-        ]);
+                if ($max > 0 && $this->folders->countForOwner($showcase_id, $owner_user_id) >= $max) {
+                    return false;
+                }
+
+                $public_id = $this->folders->generateUniquePublicId();
+                $display_order = $this->folders->nextDisplayOrder($showcase_id, $owner_user_id);
+                $now = $this->folders->now();
+
+                return $this->folders->insertFolder([
+                    'public_id' => $public_id,
+                    'showcase_id' => $showcase_id,
+                    'user_id' => $owner_user_id,
+                    'name' => $name,
+                    'description' => $description,
+                    'visibility' => $visibility,
+                    'password' => '',
+                    'display_order' => $display_order,
+                    'dateline' => $now,
+                    'update_dateline' => $now,
+                ]);
+            }
+        );
     }
 
     public function updateFolderMetadata(
@@ -101,43 +112,104 @@ class FoldersManager
    */
     public function deleteFolder(int $folder_id, int $owner_user_id): bool
     {
-        $folder = $this->folders->queryFolder(
-            [
-                "folder_id='{$folder_id}'",
-                "showcase_id='{$this->context->showcase->showcase_id}'",
-                "user_id='{$owner_user_id}'",
-            ],
-            'folder_id'
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $_settings) use ($folder_id, $owner_user_id, $showcase_id): bool {
+                $folder = $this->folders->queryFolder(
+                    [
+                        "folder_id='{$folder_id}'",
+                        "showcase_id='{$showcase_id}'",
+                        "user_id='{$owner_user_id}'",
+                    ],
+                    'folder_id'
+                );
+
+                if ($folder === []) {
+                    return false;
+                }
+
+                $this->entries->deleteForFolder($folder_id);
+                $this->folders->deleteFolder($folder_id);
+
+                return true;
+            }
         );
-
-        if ($folder === []) {
-            return false;
-        }
-
-        $this->entries->deleteForFolder($folder_id);
-        $this->folders->deleteFolder($folder_id);
-
-        return true;
     }
 
     public function addEntryToFolder(int $folder_id, int $entry_id): bool
     {
-        $folder = $this->folders->queryFolder(
-            ["folder_id='{$folder_id}'", "showcase_id='{$this->context->showcase->showcase_id}'"],
-            'folder_id, user_id, showcase_id'
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $settings) use ($folder_id, $entry_id, $showcase_id): bool {
+                $folder = $this->folders->queryFolder(
+                    ["folder_id='{$folder_id}'", "showcase_id='{$showcase_id}'"],
+                    'folder_id, user_id, showcase_id'
+                );
+
+                if ($folder === [] || !$this->entryExists($showcase_id, $entry_id)) {
+                    return false;
+                }
+
+                if ($this->entries->membershipExists($folder_id, $entry_id)) {
+                    return false;
+                }
+
+                $owner_id = (int)$folder['user_id'];
+
+                if (empty($settings['folders_multiple_membership'])
+                    && $this->entries->countMembershipsForOwnerEntry($showcase_id, $owner_id, $entry_id) > 0) {
+                    return false;
+                }
+
+                $this->entries->insertMembership($folder_id, $entry_id, $this->entries->nextDisplayOrder($folder_id));
+
+                return true;
+            }
         );
+    }
 
-        if ($folder === [] || !$this->entryExists((int)$this->context->showcase->showcase_id, $entry_id)) {
-            return false;
+    /**
+     * @param int[] $folder_ids folder_id values in the desired order for one owner
+     */
+    public function reorderFolders(array $folder_ids, int $owner_user_id): bool
+    {
+        $showcase_id = (int)$this->context->showcase->showcase_id;
+
+        if ($folder_ids === []) {
+            return true;
         }
 
-        if ($this->entries->membershipExists($folder_id, $entry_id)) {
-            return false;
-        }
+        return $this->withShowcaseLock(
+            $showcase_id,
+            function (array $_settings) use ($folder_ids, $owner_user_id, $showcase_id): bool {
+                $display_order = 0;
 
-        $this->entries->insertMembership($folder_id, $entry_id, $this->entries->nextDisplayOrder($folder_id));
+                foreach ($folder_ids as $folder_id) {
+                    $folder_id = (int)$folder_id;
 
-        return true;
+                    $folder = $this->folders->queryFolder(
+                        [
+                            "folder_id='{$folder_id}'",
+                            "showcase_id='{$showcase_id}'",
+                            "user_id='{$owner_user_id}'",
+                        ],
+                        'folder_id'
+                    );
+
+                    if ($folder === []) {
+                        return false;
+                    }
+
+                    $this->folders->updateFolder($folder_id, ['display_order' => $display_order++]);
+                }
+
+                return true;
+            }
+        );
     }
 
     public function removeEntryFromFolder(int $folder_id, int $entry_id): bool
@@ -196,5 +268,28 @@ class FoldersManager
     public function folderEntriesRepository(): FolderEntriesRepository
     {
         return $this->entries;
+    }
+
+    /**
+     * @template T
+     * @param callable(array): T $callback
+     * @return T
+     */
+    private function withShowcaseLock(int $showcase_id, callable $callback): mixed
+    {
+        $this->folders->begin();
+
+        try {
+            $this->folders->lockShowcaseConfig($showcase_id);
+            $settings = $this->folders->readFolderSettings($showcase_id);
+            $result = $callback($settings);
+            $this->folders->commit();
+
+            return $result;
+        } catch (\Throwable $exception) {
+            $this->folders->rollback();
+
+            throw $exception;
+        }
     }
 }
