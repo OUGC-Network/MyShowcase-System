@@ -382,11 +382,12 @@ showcase file widens what an imported file can change.
 ### PW1 and PW2. Showcase password gate and its reuse
 
 **Current state: PW1 Done (integrated on local `main`); PW2 Not started (Batch 2).** Showcase passwords are stored with
-`password_verify()` (`ShowcaseService`, ACP save path); guest unlocks use `PasswordGrant` cookies; authenticated member unlocks
-use `myshowcase_access_logs` (`AccessLogsRepository`, throttle in `BaseController`). `scope_type` / `scope_id` on access logs are
-**not** implemented (deferred to T5 Batch 2 with folder passwords). **Known gap (T5-D47, Batch 2):** changing a member's password
-does not invalidate existing authenticated access-log grants for that showcase; guest cookie grants already track the showcase
-password hash. **What remains for PW2:** scoped folder gate reusing the showcase logic after Batch 2 schema columns exist.
+`password_hash()` on the ACP save path; unlock checks use `password_verify()` only to compare a supplied password to the stored
+hash. Guest unlocks use `PasswordGrant` cookies; authenticated member unlocks use `myshowcase_access_logs` (`AccessLogsRepository`,
+throttle in `BaseController`). `scope_type` / `scope_id` on access logs are **not** implemented (deferred to T5 Batch 2 with folder
+passwords). **Known gap (T5-D47, Batch 2):** changing a **showcase** password does not yet re-validate every member access-log
+grant the way guest cookie grants track the hash; changing a **member account** password is unrelated to showcase grants.
+**What remains for PW2:** scoped folder gate reusing the showcase logic after Batch 2 schema columns exist.
 **Depends on.** PW2 on T5 Batch 2+. **Risks.** Folder passwords must not ship before the scoped gate.
 
 ### T1/T3. Category option metadata, presentation and filtering
@@ -412,7 +413,7 @@ language.
 
 ### T5. Folders and albums
 
-**Current state: Partial (Batch 1 in progress on branch `agent/folders-albums-b1`).** Approved flat-folder schema (no nesting,
+**Current state: Partial (Batch 1 corrective on branch `agent/folders-albums-b1`; Batches 2–4 pending).** Approved flat-folder schema (no nesting,
 `public_id` not slug, owner `user_id` &gt; 0) is documented in `Documentation/schema/gallery-schema-changes.md` Group C.
 Batch 1 adds persistence, permissions schema, lifecycle cleanup and integrity checks only — no routes, ACP folder tab, or
 public password API. **What remains.** Batch 2: authorization and scoped passwords; Batch 3: frontend, JSON and language;

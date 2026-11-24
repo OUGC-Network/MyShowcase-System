@@ -439,7 +439,19 @@ Category `folders` for ACP is **Batch 4**; columns sync through JSON like other 
 ### Permissions (Batch 1 schema)
 
 `myshowcase_permissions`: `folders_can_create`, `folders_can_add_others_entries`, `folders_can_set_password` (column
-default `0`; registered members typically set to `1` in ACP). **`folders_can_manage` is only on `myshowcase_moderators`.**
+default `0`). Fresh global rows from `PermissionsRepository::seedMissingGlobalRows()` keep guests at `0`/`0`/`0`; MyBB's
+registered usergroup (gid 2) is seeded with `folders_can_create = 1` and `folders_can_set_password = 1` via
+`PermissionsRepository::globalGroupOverrides()`. **`folders_can_manage` is only on `myshowcase_moderators`.**
+
+Multiple-membership limits apply **per folder owner** within one showcase: an entry may belong to several folders owned by
+the same user only when `folders_multiple_membership` allows it.
+
+Batch 1 domain mutations run inside a showcase-config transaction (`FoldersRepository::begin()` with depth tracking).
+Callbacks that return `false` roll back; partial folder or membership reorders are not left applied.
+
+Integrity reporting lists `folder_entries_without_entry` for a missing entry in the folder's showcase. When the same
+numeric `entry_id` exists in another showcase's data table, the report adds an informational
+`folder_entries_possible_cross_showcase` hint (not proof of mis-association).
 
 ### Deferred to Batch 2
 

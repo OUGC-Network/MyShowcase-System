@@ -160,9 +160,9 @@ Ordinary group permissions (`myshowcase_permissions`):
 
 | Permission | Default (column) | Intended guests | Intended registered members |
 |---|---|---|---|
-| `folders_can_create` | 0 | no | yes (ACP) |
+| `folders_can_create` | 0 | no | yes (fresh install: registered gid 2 seeded to 1) |
 | `folders_can_add_others_entries` | 0 | no | no |
-| `folders_can_set_password` | 0 | no | yes (ACP) |
+| `folders_can_set_password` | 0 | no | yes (fresh install: registered gid 2 seeded to 1) |
 
 Showcase moderators (`myshowcase_moderators`):
 
