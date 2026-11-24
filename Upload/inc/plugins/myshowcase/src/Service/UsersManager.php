@@ -149,7 +149,11 @@ class UsersManager
             $group_id = (int)$group_id_text;
 
             if (!isset($group_permissions_cache[$group_id])) {
-                $group_permissions_cache[$group_id] = ['group_id' => $group_id] + PermissionsRepository::defaultValues();
+                $group_permissions_cache[$group_id] = ['group_id' => $group_id]
+                    + array_merge(
+                        PermissionsRepository::defaultValues(),
+                        PermissionsRepository::globalGroupOverrides($group_id)
+                    );
             }
         }
 

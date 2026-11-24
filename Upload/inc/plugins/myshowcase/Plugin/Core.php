@@ -43,6 +43,9 @@ const CHECK_BOX_IS_CHECKED = 1;
 
 const GUEST_GROUP_ID = 1;
 
+/** MyBB's built-in Registered usergroup on a fresh board. */
+const REGISTERED_GROUP_ID = 2;
+
 const TABLES_DATA = [
     'myshowcase_subscriptions' => [
         'subscription_id' => [
@@ -2253,12 +2256,10 @@ const TABLES_DATA = [
         'showcase_id' => [
             'type' => 'INT',
             'unsigned' => true,
-            'default' => 0,
         ],
         'user_id' => [
             'type' => 'INT',
             'unsigned' => true,
-            'default' => 0,
         ],
         'name' => [
             'type' => 'VARCHAR',
@@ -2306,12 +2307,10 @@ const TABLES_DATA = [
         'folder_id' => [
             'type' => 'INT',
             'unsigned' => true,
-            'default' => 0,
         ],
         'entry_id' => [
             'type' => 'INT',
             'unsigned' => true,
-            'default' => 0,
         ],
         'display_order' => [
             'type' => 'INT',

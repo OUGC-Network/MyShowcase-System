@@ -8,6 +8,9 @@ use DB_MySQLi;
 use DB_PgSQL;
 use DB_SQLite;
 use MyShowcase\Entity\ShowcaseEntity;
+use MyShowcase\Enum\UserPermissions;
+
+use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
 use MysqlPdoDbDriver;
 use PostgresPdoDbDriver;
 
@@ -121,6 +124,23 @@ class PermissionsRepository
     }
 
     /**
+     * Fresh-install overrides for one MyBB usergroup (showcase_id 0). Every other column keeps TABLES_DATA defaults.
+     *
+     * @return array<string, mixed>
+     */
+    public static function globalGroupOverrides(int $group_id): array
+    {
+        if ($group_id !== REGISTERED_GROUP_ID) {
+            return [];
+        }
+
+        return [
+            UserPermissions::FoldersCanCreate => 1,
+            UserPermissions::FoldersCanSetPassword => 1,
+        ];
+    }
+
+    /**
      * Decision D217: every user group has a global row (showcase_id 0) from the installation and every activation on. A group
      * that has no row gets one with the defaults; a row that exists is never changed, so a second call adds nothing. Returns
      * the number of rows added. Per-showcase rows are not touched.
@@ -151,7 +171,9 @@ class PermissionsRepository
             }
 
             // one repository per row: the flag of an insert is readonly and set once per instance
-            (new self($this->database))->insertPermission(['group_id' => $group_id] + self::defaultValues());
+            (new self($this->database))->insertPermission(
+                ['group_id' => $group_id] + array_merge(self::defaultValues(), self::globalGroupOverrides($group_id))
+            );
 
             $added++;
         }
