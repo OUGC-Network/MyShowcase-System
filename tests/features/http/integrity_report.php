@@ -63,15 +63,24 @@ foreach (array_keys($showcases) as $showcaseId) {
 $commentIds = $ids('myshowcase_comments', 'comment_id');
 $attachmentIds = $ids('myshowcase_attachments', 'attachment_id');
 $fieldIds = $ids('myshowcase_fields', 'field_id');
-$folderIds = $db->table_exists('myshowcase_folders') ? $ids('myshowcase_folders', 'folder_id') : [];
 $userIds = $ids('users', 'uid');
 
 $orphans = ['attachments_without_parent' => [], 'field_values_orphans' => [], 'attachments_without_file' => [],
     'files_without_row' => [], 'history_without_parent' => [], 'folder_entries_without_folder' => [],
     'folder_entries_without_entry' => [], 'folders_without_showcase' => [], 'folders_without_user' => [],
-    'folder_invalid_owner' => [], 'folder_entries_wrong_showcase' => []];
+    'folder_invalid_owner' => []];
 
-$folderSeen = [];
+$information = [
+    'moderators_without_showcase' => [],
+    'columns_not_in_tables_data' => [],
+    'folder_entries_possible_cross_showcase' => [],
+];
+
+$folderCategorySeen = [
+    'folders_without_showcase' => [],
+    'folders_without_user' => [],
+    'folder_invalid_owner' => [],
+];
 
 $names = [];
 $query = $db->simple_select('myshowcase_attachments', 'attachment_id, showcase_id, entry_id, comment_id, post_hash, file_name, thumbnail_name');
@@ -165,7 +174,40 @@ while ($row = $db->fetch_array($query)) {
     }
 }
 
+if ($db->table_exists('myshowcase_folders')) {
+    $query = $db->simple_select('myshowcase_folders', 'folder_id, showcase_id, user_id');
+
+    while ($row = $db->fetch_array($query)) {
+        $folder_id = (int)$row['folder_id'];
+        $sid = (int)$row['showcase_id'];
+        $owner = (int)$row['user_id'];
+
+        if (!isset($showcases[$sid]) && !isset($folderCategorySeen['folders_without_showcase'][$folder_id])) {
+            $folderCategorySeen['folders_without_showcase'][$folder_id] = true;
+            $orphans['folders_without_showcase'][] = $folder_id;
+        }
+
+        if ($owner <= 0) {
+            if (!isset($folderCategorySeen['folder_invalid_owner'][$folder_id])) {
+                $folderCategorySeen['folder_invalid_owner'][$folder_id] = true;
+                $orphans['folder_invalid_owner'][] = $folder_id;
+            }
+        } elseif (!isset($userIds[(string)$owner]) && !isset($folderCategorySeen['folders_without_user'][$folder_id])) {
+            $folderCategorySeen['folders_without_user'][$folder_id] = true;
+            $orphans['folders_without_user'][] = $folder_id;
+        }
+    }
+}
+
 if ($db->table_exists('myshowcase_folder_entries') && $db->table_exists('myshowcase_folders')) {
+    $folderRows = [];
+
+    $folderQuery = $db->simple_select('myshowcase_folders', 'folder_id, showcase_id');
+
+    while ($row = $db->fetch_array($folderQuery)) {
+        $folderRows[(int)$row['folder_id']] = (int)$row['showcase_id'];
+    }
+
     $query = $db->simple_select('myshowcase_folder_entries', 'folder_entry_id, folder_id, entry_id');
 
     while ($row = $db->fetch_array($query)) {
@@ -173,31 +215,12 @@ if ($db->table_exists('myshowcase_folder_entries') && $db->table_exists('myshowc
         $folder_id = (int)$row['folder_id'];
         $entry_id = (int)$row['entry_id'];
 
-        if (!isset($folderIds[(string)$folder_id])) {
+        if (!isset($folderRows[$folder_id])) {
             $orphans['folder_entries_without_folder'][] = $folder_entry_id;
             continue;
         }
 
-        $folder = $db->fetch_array(
-            $db->simple_select('myshowcase_folders', 'showcase_id, user_id', "folder_id='{$folder_id}'", ['limit' => 1])
-        );
-
-        if (!$folder) {
-            continue;
-        }
-
-        $sid = (int)$folder['showcase_id'];
-        $owner = (int)$folder['user_id'];
-
-        if (!isset($showcases[$sid])) {
-            $orphans['folders_without_showcase'][] = $folder_id;
-        }
-
-        if ($owner <= 0) {
-            $orphans['folder_invalid_owner'][] = $folder_id;
-        } elseif (!isset($userIds[(string)$owner])) {
-            $orphans['folders_without_user'][] = $folder_id;
-        }
+        $sid = $folderRows[$folder_id];
 
         if (!isset($entryIds[$sid][(string)$entry_id])) {
             $orphans['folder_entries_without_entry'][] = $folder_entry_id;
@@ -205,31 +228,14 @@ if ($db->table_exists('myshowcase_folder_entries') && $db->table_exists('myshowc
             if ($entry_id > 0) {
                 foreach (array_keys($showcases) as $otherSid) {
                     if ($otherSid !== $sid && isset($entryIds[$otherSid][(string)$entry_id])) {
-                        $orphans['folder_entries_wrong_showcase'][] = $folder_entry_id;
-
+                        $information['folder_entries_possible_cross_showcase'][] = $folder_entry_id;
                         break;
                     }
                 }
             }
         }
-
-        if (!isset($folderSeen[$folder_id])) {
-            $folderSeen[$folder_id] = true;
-
-            if (!isset($showcases[$sid])) {
-                $orphans['folders_without_showcase'][] = $folder_id;
-            }
-
-            if ($owner <= 0) {
-                $orphans['folder_invalid_owner'][] = $folder_id;
-            } elseif (!isset($userIds[(string)$owner])) {
-                $orphans['folders_without_user'][] = $folder_id;
-            }
-        }
     }
 }
-
-$information = ['moderators_without_showcase' => [], 'columns_not_in_tables_data' => []];
 
 $query = $db->simple_select('myshowcase_moderators', 'moderator_id, showcase_id');
 
@@ -261,4 +267,8 @@ foreach ($orphans as $name => $items) {
 echo json_encode(['orphans' => $kinds, 'information' => [
     'moderators_without_showcase' => count($information['moderators_without_showcase']),
     'columns_not_in_tables_data' => $information['columns_not_in_tables_data'],
+    'folder_entries_possible_cross_showcase' => [
+        'count' => count($information['folder_entries_possible_cross_showcase']),
+        'sample' => array_slice($information['folder_entries_possible_cross_showcase'], 0, 5),
+    ],
 ]], JSON_UNESCAPED_SLASHES) . "\n";
