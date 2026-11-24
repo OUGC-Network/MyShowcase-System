@@ -19,6 +19,7 @@ use MyShowcase\Service\AttachmentsManager;
 use MyShowcase\Service\CacheManager;
 use MyShowcase\Service\CommentsManager;
 use MyShowcase\Service\EntriesManager;
+use MyShowcase\Service\FoldersManager;
 use MyShowcase\Service\RenderManager;
 use MyShowcase\Service\UsersManager;
 use MyShowcase\Entity\ShowcaseEntity;
@@ -62,6 +63,7 @@ class Container
                 new Reference('cache.manager'),
                 new Reference('users.manager'),
                 new Reference('entries.manager'),
+                new Reference('folders.manager'),
                 new Reference('comments.manager'),
                 new Reference('attachments.manager'),
                 new Reference('render.manager'),
@@ -125,6 +127,10 @@ class Container
             ->setLazy(true);
 
         $this->container->register('entries.manager', EntriesManager::class)
+            ->setArguments([new Reference('showcase.context')])
+            ->setLazy(true);
+
+        $this->container->register('folders.manager', FoldersManager::class)
             ->setArguments([new Reference('showcase.context')])
             ->setLazy(true);
 

@@ -26,6 +26,7 @@ use MyShowcase\Service\AttachmentsManager;
 use MyShowcase\Service\CacheManager;
 use MyShowcase\Service\CommentsManager;
 use MyShowcase\Service\EntriesManager;
+use MyShowcase\Service\FoldersManager;
 use MyShowcase\Service\RenderManager;
 use MyShowcase\Service\UsersManager;
 use MyShowcase\Entity\ShowcaseEntity;
@@ -54,6 +55,7 @@ class ShowcaseContext
         public readonly ?CacheManager $cache_manager = null,
         public ?UsersManager $users_manager = null,
         public readonly ?EntriesManager $entries_manager = null,
+        public readonly ?FoldersManager $folders_manager = null,
         public readonly ?CommentsManager $comments_manager = null,
         public readonly ?AttachmentsManager $attachments_manager = null,
         public readonly ?RenderManager $render_manager = null,
