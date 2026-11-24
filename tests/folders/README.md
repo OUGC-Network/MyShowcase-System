@@ -1,11 +1,14 @@
 # Folder domain tests (T5 Batch 1)
 
-`run.php` is an engine-free runner: visibility and schema guards only. Showcase-row locking and constraint races are
-exercised on temporary boards through `FoldersManager` once folder data exists on a board; three-engine concurrency
-requires the owner scratch MySQL and PostgreSQL servers (see `tests/FINAL-REGRESSION.md`).
+`run.php` is an engine-free runner: visibility and schema guards only.
 
-Command:
+`http/board.py` installs a scratch board on sqlite, mysql and pgsql and exercises folder domain operations through
+`FoldersManager` (cross-showcase entry ids, reorder rollback, permission defaults, integrity fixtures). Concurrency races
+beyond a single PHP request are not claimed here.
+
+Commands:
 
 ```bash
 php tests/folders/run.php
+python3 tests/folders/http/board.py --engine sqlite --mybb /path/to/mybb19 --scratch /tmp/msc-folders-sqlite
 ```

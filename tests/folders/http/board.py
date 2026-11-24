@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Folder domain checks on a temporary board (T5 Batch 1 corrective). Three engines via --engine.
+
+    python3 tests/folders/http/board.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N]
+"""
+import argparse, json, os, subprocess, sys
+
+HERE = os.path.dirname(os.path.abspath(__file__))
+REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
+sys.path.insert(0, os.path.join(REPO, 'tests', 'json-sync', 'http'))
+
+import board  # noqa: E402
+from acp import Acp  # noqa: E402
+
+p = argparse.ArgumentParser()
+p.add_argument('--engine', required=True, choices=['sqlite', 'mysql', 'pgsql'])
+p.add_argument('--mybb', default=os.environ.get('MYBB_SOURCE', ''))
+p.add_argument('--scratch', required=True)
+p.add_argument('--port', type=int, default=0)
+a = p.parse_args()
+
+if not a.mybb or not os.path.isdir(a.mybb):
+    sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
+
+PORT = a.port or {'sqlite': 18450, 'mysql': 18451, 'pgsql': 18452}[a.engine]
+os.makedirs(a.scratch, exist_ok=True)
+
+
+def php_fixture(ctx, *args):
+    script = os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php')
+    cmd = ['php', script, 'run-checks', *args]
+    r = subprocess.run(cmd, cwd=ctx.board, capture_output=True, text=True)
+    lines = [l for l in r.stdout.splitlines() if l.strip()]
+    if r.returncode and r.returncode != 1:
+        print(r.stdout[-2000:], r.stderr[-500:])
+        sys.exit(f'fixture failed exit {r.returncode}')
+    if not lines:
+        sys.exit('fixture produced no output')
+    return json.loads(lines[-1])
+
+
+def main():
+    ctx = board.make_board(a.engine, a.mybb, a.scratch, PORT, pl_mode='file')
+    try:
+        acp = board.activate(ctx)
+        adm = '/admin/index.php?module=myshowcase-json_sync'
+        for route, name in (('blog', 'Blog'), ('gallery', 'Gallery')):
+            acp.post(adm, {'action': 'run', 'mode': 'create', 'type': 'collection', 'file': f'collections/{route}.json'})
+            acp.post(adm, {'action': 'run', 'mode': 'create', 'type': 'showcase', 'file': f'showcases/{route}.json', 'name': name, 'route_identifier': route})
+        subprocess.run(['php', os.path.join(REPO, 'tests', 'features', 'http', 'fresh_fixture.php'), 'enable', 'blog', 'gallery'],
+                       cwd=ctx.board, check=True, capture_output=True, text=True)
+        result = php_fixture(ctx)
+        passes = int(result.get('passes', 0))
+        failures = result.get('failures', [])
+        for name in failures:
+            print('FAIL ' + name)
+        for _ in range(passes):
+            print('PASS (aggregated)')
+        print(f'{passes} passed, {len(failures)} failed')
+        ctx.close()
+        sys.exit(1 if failures else 0)
+    except Exception:
+        board.discard_board(ctx, a.scratch)
+        raise
+
+
+if __name__ == '__main__':
+    main()
