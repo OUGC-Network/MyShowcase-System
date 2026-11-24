@@ -133,6 +133,35 @@ Notes for the owner:
   files are helpers that the runners load; they are not run on their own.
 - `tests/json-sync/http/screenshots.py` takes screenshots with headless Chromium and is not part of the regression run.
 
+## Owner environment (D383 / T5 baseline)
+
+The driver expects **PHP 8.2** explicitly via `--php` (not the default `php` on PATH when that binary is 8.5+). For MySQL and
+PostgreSQL board runners, set client binaries and ports in the **child environment** (the driver does not embed machine-specific
+paths in the repository):
+
+```bash
+export MYSQL_BIN='<path-to-mysql-client>'
+export PSQL_BIN='<path-to-psql-client>'
+export MYSQL_HOST=127.0.0.1
+export MYSQL_PORT=3307
+export PGHOST=127.0.0.1
+export PGPORT=5433
+export PGUSER='<scratch-role>'
+export PYTHONDONTWRITEBYTECODE=1
+```
+
+Use scratch servers on non-default ports (for example 3307 and 5433), never production 3306/5432. Each board runner copies a
+full MyBB tree into `--logs`; ensure several gigabytes of free disk on the volume that holds `--logs`, the worktree and scratch
+database data. **Exit status:** the driver exits **0** only when every selected runner exits **0** and reports at least one check;
+a runner with **no counted checks** is a failure (D372).
+
+### T5 Batch 1 regression note (B1-C0)
+
+Full driver **D383** (91 runner invocations) was **green at commit `2258593`** (B1-C0, localization-only prerequisite on base
+`b8835e6`). Earlier attempts on the untouched base failed (for example `strings.py` on an English sentence in `ShowcaseService`, plus
+environmental mysql/psql PATH and disk exhaustion on a subsequent attempt). Those failures are **not** erased by the B1-C0 baseline;
+they are distinct from the corrected tree at B1-C0.
+
 ## Driving it
 
 ```bash

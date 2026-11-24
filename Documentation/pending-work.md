@@ -37,17 +37,17 @@ markers in 18 files, and three more mentions of "todo" in documentation prose. A
 | B4 | URL residuals | Links, tests, docs | Done (documented) | M | none |
 | B5 | PWA: manifest and service worker | Front end | Partial | S | P4 |
 | B6 | Visibility and access re-audit | Access | Partial | M | B7 |
-| B7 | One moderator model | Access | Partial | M | P1 |
+| B7 | One moderator model | Access | Done (documented); `folders_can_manage` pending T5 Batch 1 schema | M | P1 |
 | B8 | Naming, language files, HTTP status | Quality | Partial | M | P2 |
-| B9 | Cleanup and integrity | Quality | Partial | L | B6, B7, B8 |
+| B9 | Cleanup and integrity | Quality | Partial; folder integrity checks in T5 Batch 1 | L | B6, B7, B8 |
 | FR1 | Final regression 1 | Tests | Done (IA-CLOSE, 2026-11-24) | M | P-URL-1, B4 to B9 |
 | G2c | Remaining gallery integration | Gallery | Partial | M | none |
 | T0c | Import-time board configuration, PHP update steps | Gallery, import | Partial | L | none |
-| PW1 | Showcase password gate hardening | Gallery | Partial | M | none |
+| PW1 | Showcase password gate hardening | Gallery | Done (documented); member-grant invalidation gap (T5-D47, Batch 2) | M | none |
 | PW2 | Folder or album password reusing the showcase logic | Gallery | Not started | M | PW1, T5 |
 | T1/T3 | Category option metadata, presentation and filter | Gallery | Not started | L | none |
 | T2b | User-creatable tags, moderation, purge task | Gallery | Not started | L | T1/T3 |
-| T5 | Folders and albums | Gallery | Not started | L | PW1 |
+| T5 | Folders and albums | Gallery | Partial (Batch 1: schema and domain; Batches 2–4 pending) | L | PW1 |
 | T6 | Image variants pipeline and watermark options | Gallery | Partial | L | none |
 | M1 | Media library showcase, references, embeds | Media | Not started | L | T5 |
 | M2 | Media in private messages | Media | Not started | M | M1 |
@@ -381,15 +381,13 @@ showcase file widens what an imported file can change.
 
 ### PW1 and PW2. Showcase password gate and its reuse
 
-**Current state: PW1 Partial, PW2 Not started.** A showcase password gate exists: `Controller/EntriesController.php:95-131`
-(`verifyPassword`, `clearPassword`), the `password` column (`Plugin/Core.php:542`) and the template `pageAccess.twig`. The design
-asks for hashed showcase passwords and access-log fields (`Documentation/showcases/gallery.md:80-97`, schema Group E); whether the
-stored password is plain today was not read: unverified. No folder tables exist (see T5).
-
-**What remains.** PW1: hash the stored password with a migration-free approach (new hash on next save, read both forms), log
-accesses, throttle attempts. PW2: a folder password using the same functions, a folder-level `pageAccess`. **Acceptance.** No
-plain password in the database after a save; a wrong password is refused and logged; folders reuse the same code path.
-**Depends on.** PW2 on T5. **Risks.** Existing passwords stay readable until saved again.
+**Current state: PW1 Done (integrated on local `main`); PW2 Not started (Batch 2).** Showcase passwords are stored with
+`password_verify()` (`ShowcaseService`, ACP save path); guest unlocks use `PasswordGrant` cookies; authenticated member unlocks
+use `myshowcase_access_logs` (`AccessLogsRepository`, throttle in `BaseController`). `scope_type` / `scope_id` on access logs are
+**not** implemented (deferred to T5 Batch 2 with folder passwords). **Known gap (T5-D47, Batch 2):** changing a member's password
+does not invalidate existing authenticated access-log grants for that showcase; guest cookie grants already track the showcase
+password hash. **What remains for PW2:** scoped folder gate reusing the showcase logic after Batch 2 schema columns exist.
+**Depends on.** PW2 on T5 Batch 2+. **Risks.** Folder passwords must not ship before the scoped gate.
 
 ### T1/T3. Category option metadata, presentation and filtering
 
@@ -414,11 +412,11 @@ language.
 
 ### T5. Folders and albums
 
-**Current state: Not started.** `Documentation/schema/gallery-schema-changes.md` Group C (line 352 on) designs
-`myshowcase_folders` and `myshowcase_folder_entries` plus new columns; `Plugin/Core.php` has neither table (searched).
-**What remains.** Tables, services, routes, permissions, ACP and the visibility levels. **Acceptance.** Folders nest, hold
-entries, respect visibility and password, and appear in the access matrix. **Depends on.** PW1. **Risks.** Interaction with
-entry visibility and with the export.
+**Current state: Partial (Batch 1 in progress on branch `agent/folders-albums-b1`).** Approved flat-folder schema (no nesting,
+`public_id` not slug, owner `user_id` &gt; 0) is documented in `Documentation/schema/gallery-schema-changes.md` Group C.
+Batch 1 adds persistence, permissions schema, lifecycle cleanup and integrity checks only — no routes, ACP folder tab, or
+public password API. **What remains.** Batch 2: authorization and scoped passwords; Batch 3: frontend, JSON and language;
+Batch 4: ACP and final regression (FR2). **Depends on.** PW1 (done). **Risks.** Interaction with entry visibility and export.
 
 ### T6. Image variants pipeline and watermark options
 

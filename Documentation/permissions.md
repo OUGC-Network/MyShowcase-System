@@ -154,6 +154,25 @@ the default.
 The moderator rows of a showcase (`myshowcase_moderators`) are a separate setting: the entries and comments flags of a
 moderator row say which areas that user or group moderates. They are not part of the table above.
 
+## Folders (T5 Batch 1 schema; enforcement in Batch 2+)
+
+Ordinary group permissions (`myshowcase_permissions`):
+
+| Permission | Default (column) | Intended guests | Intended registered members |
+|---|---|---|---|
+| `folders_can_create` | 0 | no | yes (ACP) |
+| `folders_can_add_others_entries` | 0 | no | no |
+| `folders_can_set_password` | 0 | no | yes (ACP) |
+
+Showcase moderators (`myshowcase_moderators`):
+
+| Flag | Default | Meaning |
+|---|---|---|
+| `folders_can_manage` | 0 | Manage folders for this showcase (Batch 2 authorization, ACP control in Batch 4) |
+
+`folders_can_manage` is **not** a `myshowcase_permissions` column. Effective folder visibility and password grants are
+**pending Batch 2**.
+
 ## Related
 
 - [README.txt](README.txt): the installation and the upgrade notes.
