@@ -71,6 +71,8 @@ $orphans = ['attachments_without_parent' => [], 'field_values_orphans' => [], 'a
     'folder_entries_without_entry' => [], 'folders_without_showcase' => [], 'folders_without_user' => [],
     'folder_invalid_owner' => [], 'folder_entries_wrong_showcase' => []];
 
+$folderSeen = [];
+
 $names = [];
 $query = $db->simple_select('myshowcase_attachments', 'attachment_id, showcase_id, entry_id, comment_id, post_hash, file_name, thumbnail_name');
 
