@@ -112,7 +112,7 @@ final class ShowcaseService
             if (!LanguageSelection::isValidBasename($languagePrefix)) {
                 $errors[] = [
                     'key' => 'myshowcase_admin_error_invalid_language_basename',
-                    'message' => 'The language file name is invalid: use lower-case letters, digits and underscores only.'
+                    'message' => AdminText::text('myshowcase_summary', 'myshowcase_admin_error_invalid_language_basename')
                 ];
             } elseif (!in_array($languagePrefix, LanguageSelection::languageSets(), true) &&
                 ($showcases[$showcaseId]['custom_language_prefix'] ?? null) !== $languagePrefix) {
