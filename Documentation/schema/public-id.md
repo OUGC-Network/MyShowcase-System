@@ -65,6 +65,7 @@ the entry is saved.
 | `myshowcase_data{showcase_id}` (`DATA_TABLE_STRUCTURE['myshowcase_data']`) | `VARCHAR(slugLength)`, unique | entry insert |
 | `myshowcase_comments` | `VARCHAR(slugLength)`, unique | comment insert |
 | `myshowcase_attachments` | `VARCHAR(slugLength)`, unique | upload |
+| `myshowcase_folders` | `VARCHAR(slugLength)`, unique | folder insert (`FoldersRepository`) |
 | `myshowcase_comments_history` | `VARCHAR(slugLength)` NOT NULL, unique | nothing yet, see below |
 | `myshowcase_attachments_history` | `VARCHAR(slugLength)` NOT NULL, unique | nothing yet, see below |
 | `DATA_TABLE_STRUCTURE['myshowcase_data_history']` | `VARCHAR(slugLength)` NOT NULL, unique | definition only, see below |

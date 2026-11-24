@@ -10,7 +10,8 @@ Implemented, checked against `Upload/inc/plugins/myshowcase/Plugin/Core.php` (`T
   [Other approved changes](#other-approved-changes));
 * the password column of `myshowcase_config` (`VARCHAR` 255), which the existing schema already satisfies.
 
-Not implemented: every other column and table of Groups A, B and C. That covers the columns of `myshowcase_fields`
+Not implemented: Groups A and B and the non-schema parts of T5. Group C **tables** are implemented in Batch 1; folder UI,
+routes and passwords are not. That covers the columns of `myshowcase_fields`
 (`display_option_image`, `display_in_filter_bar`, `enable_option_create`, `allowed_groups_create`), of `myshowcase_field_data`
 (`value_slug`, `parent_field_data_id`, `image`, `description`, `is_enabled`, `status`, `user_id`), the folder tables and the
 folder columns of `myshowcase_config`. The image variant and tag tables (`myshowcase_attachment_variants`, the tags table) are
@@ -361,140 +362,99 @@ After group A (option slugs and unique `value_id`), and after the entry-deleted 
 
 ---
 
-## Group C — Folders
+## Group C — Folders (flat, T5 Batch 1)
 
-**Status: Approved — not implemented.** Implementing track: **T5** (folders), after **PW1/PW2** (password gate fixes
-and scoped gate, group E).
+**Status: Batch 1 implemented** (schema and domain services on `agent/folders-albums-b1`). **Batch 2+ pending:**
+authorization, scoped access logs, routes, ACP, templates. Implementing track: **T5**.
 
 ### Purpose
 
-Generic albums: users and moderators group entries of one showcase into folders, with a per-showcase label
-("Albums", "Series", …), optional nesting, visibility and an optional password.
+Flat folders (albums, playlists, …) within one showcase: each folder belongs to one showcase and one owner (`user_id`
+&gt; 0). No nesting, no shared ownerless folders, no cached entry counts, no cover images in T5. The per-showcase label
+(`folders_label_singular` / `folders_label_plural`) is configured on the showcase; never call folders "collections".
 
-**Naming:** the user-facing label is set per showcase. Never call folders "collections"; that term means field sets.
+### Approved flat design (Batch 1)
 
-### Decisions this group follows
+* **Public identifier:** `public_id` (`VARCHAR(slugLength)`), globally unique, from `StringUtil::generatePublicId()`; not
+  `folder_slug` and not derived from the folder name.
+* **Visibility:** `0` public, `1` members, `2` private (stored only in Batch 1; enforcement in Batch 2).
+* **Password column:** `VARCHAR(255)` default `''`; hash and grants deferred to Batch 2 (with `scope_type` / `scope_id` on
+  access logs — **not** added in Batch 1).
+* **Membership:** `myshowcase_folder_entries`; an entry may appear in several folders when
+  `folders_multiple_membership = 1`.
 
-* Folder passwords reuse the showcase password logic, generalised into a scoped gate (`scope_type` / `scope_id` on
-  the access log).
-* A folder belongs to one showcase.
-* An entry may be in several folders by default (`folders_multiple_membership = 1`).
-* Whether folder visibility hides entries outside the folder is **open (decision N12)**: until it is decided, folder
-  visibility and passwords gate the folder page and its listing only.
-
-### New table `myshowcase_folders`
+### Table `myshowcase_folders` (implemented)
 
 | Column | Type | Null | Default | Meaning |
 |---|---|---|---|---|
 | `folder_id` | INT UNSIGNED, auto-increment | NOT NULL | — | Primary key. |
-| `showcase_id` | INT UNSIGNED | NOT NULL | — | Showcase the folder belongs to. |
-| `user_id` | INT UNSIGNED | NOT NULL | `0` | Owner; `0` = shared folder managed by moderators. |
-| `parent_folder_id` | INT UNSIGNED | NOT NULL | `0` | Parent folder; `0` = top level. |
-| `name` | VARCHAR(120) | NOT NULL | — | Name. |
-| `folder_slug` | VARCHAR(120) | NOT NULL | — | URL key, unique per showcase and owner. |
+| `public_id` | VARCHAR(slugLength) | NOT NULL | — | Stable public identifier. |
+| `showcase_id` | INT UNSIGNED | NOT NULL | — | Showcase. |
+| `user_id` | INT UNSIGNED | NOT NULL | — | Owner; must be a real user (&gt; 0). |
+| `name` | VARCHAR(120) | NOT NULL | `''` | Display name. |
 | `description` | VARCHAR(500) | NOT NULL | `''` | Description. |
-| `cover_entry_id` | INT UNSIGNED | NOT NULL | `0` | Entry used as cover; `0` = automatic. |
-| `visibility` | TINYINT UNSIGNED | NOT NULL | `0` | `0` public, `1` members, `2` private, `3` password. |
-| `password` | VARCHAR(255) | NOT NULL | `''` | Password hash, same scheme as the showcase password after group E. |
-| `display_order` | INT | NOT NULL | `0` | Order among siblings. |
-| `entry_count` | INT UNSIGNED | NOT NULL | `0` | Cached number of entries; rebuilt by a tool (the MyBB recount and rebuild page offers hooks for it). |
-| `dateline` | DATETIME | NOT NULL | — | Created (existing convention). |
-| `update_dateline` | DATETIME | NULL | NULL | Last changed (existing convention). |
+| `visibility` | TINYINT UNSIGNED | NOT NULL | `0` | `0` / `1` / `2` (see above). |
+| `password` | VARCHAR(255) | NOT NULL | `''` | Reserved for Batch 2 hashing. |
+| `display_order` | INT | NOT NULL | `0` | Order among this owner's folders in the showcase. |
+| `dateline` | DATETIME | NOT NULL | — | Created. |
+| `update_dateline` | DATETIME | NULL | NULL | Last changed. |
 
 | Key | Columns | Kind |
 |---|---|---|
 | primary | `folder_id` | PRIMARY KEY |
-| (new) | `(showcase_id, user_id)` | INDEX |
-| (new) | `(showcase_id, parent_folder_id, display_order)` | INDEX |
-| (new) | `(showcase_id, user_id, folder_slug)` | UNIQUE |
+| `public_id` | `public_id` | UNIQUE |
+| `folder_owner_order` | `(showcase_id, user_id, display_order)` | INDEX |
+| `folder_user_id` | `user_id` | INDEX |
 
-The slug and parent names follow `entry_slug_custom` and `parent_comment_id`. `name` and `folder_slug` have
-no default; the code always supplies them.
+**Excluded from Batch 1:** `folder_slug`, `parent_folder_id`, `entry_count`, `cover_entry_id`, `cover_attachment_id`.
 
-### New table `myshowcase_folder_entries`
+### Table `myshowcase_folder_entries` (implemented)
 
 | Column | Type | Null | Default | Meaning |
 |---|---|---|---|---|
 | `folder_entry_id` | INT UNSIGNED, auto-increment | NOT NULL | — | Primary key. |
 | `folder_id` | INT UNSIGNED | NOT NULL | — | Folder. |
-| `entry_id` | INT UNSIGNED | NOT NULL | — | Entry of the folder's showcase. |
+| `entry_id` | INT UNSIGNED | NOT NULL | — | Entry in the folder's showcase data table. |
 | `display_order` | INT | NOT NULL | `0` | Order inside the folder. |
-| `dateline` | DATETIME | NOT NULL | — | When the entry was added (existing convention). |
+| `dateline` | DATETIME | NOT NULL | — | When added. |
 
 | Key | Columns | Kind |
 |---|---|---|
 | primary | `folder_entry_id` | PRIMARY KEY |
-| (new) | `(folder_id, entry_id)` | UNIQUE |
-| (new) | `entry_id` | INDEX |
+| `folder_entry_uq` | `(folder_id, entry_id)` | UNIQUE |
+| `folder_entry_entry` | `entry_id` | INDEX |
 
-A folder belongs to one showcase, so `(folder_id, entry_id)` is unique. `entry_id` on its own is not: looking up the
-folders of an entry must join `myshowcase_folders` on `showcase_id`.
+### `myshowcase_config` — folder columns (Batch 1)
 
-### `myshowcase_config` — new columns
-
-| Column | Type | Null | Default | Meaning |
-|---|---|---|---|---|
-| `folders_enabled` | TINYINT UNSIGNED | NOT NULL | `0` | Folders are available in this showcase. |
-| `folders_label_singular` | VARCHAR(50) | NOT NULL | `''` | Label, for example "Album"; empty = language string. |
-| `folders_label_plural` | VARCHAR(50) | NOT NULL | `''` | Plural label; empty = language string. |
-| `folders_max_depth` | TINYINT UNSIGNED | NOT NULL | `1` | Levels of nesting allowed. |
-| `folders_multiple_membership` | TINYINT UNSIGNED | NOT NULL | `1` | An entry may be in several folders. |
-| `folders_max_per_user` | SMALLINT UNSIGNED | NOT NULL | `0` | Folders per user; `0` = unlimited. |
-
-These follow the category-prefix convention with a new category `folders`, which needs a `case` in the showcase save
-code and its language strings (see [conventions](#existing-schema-this-builds-on)).
-
-### `myshowcase_permissions` — new columns
-
-All `TINYINT UNSIGNED NOT NULL`.
-
-| Column | Default intent | Meaning |
+| Column | Default | Meaning |
 |---|---|---|
-| `folders_can_create` | registered `1`, guests `0` | Create own folders. |
-| `folders_can_manage` | `0`; moderators and administrators `1` | Manage shared folders and others' folders. |
-| `folders_can_add_others_entries` | `0` | Add entries of other users to one's own folders. |
+| `folders_enabled` | `0` | Folders off until Batch 3+ enables UI. |
+| `folders_label_singular` | `''` | Custom singular label. |
+| `folders_label_plural` | `''` | Custom plural label. |
+| `folders_multiple_membership` | `1` | Several folders per entry. |
+| `folders_max_per_user` | `0` | Cap per owner; `0` = unlimited. |
 
-The names follow the `<area>_can_<verb>` convention of permission columns.
+Category `folders` for ACP is **Batch 4**; columns sync through JSON like other showcase settings.
 
-How the defaults work today: the column default (`TABLES_DATA`) fills existing rows when the column is added. Only
-groups that have a row (global rows have `showcase_id = 0`) get it; a group without a row resolves every permission
-to "no" (`UsersManager::userPermissionsGet()`). Different values per group (registered `1`, guests `0`, moderator and
-administrator groups `1`) therefore need an update of the existing global rows during activation, which is a
-stored-value change. Showcase moderators (`myshowcase_moderators`) have their own five flags and are not applied by the
-permission resolution today. Each column also needs its `UserPermissions` constant, `PermissionsFactory` entry and
-`PermissionEntity` parameter.
+### Permissions (Batch 1 schema)
 
-### `myshowcase_access_logs` — new columns
+`myshowcase_permissions`: `folders_can_create`, `folders_can_add_others_entries`, `folders_can_set_password` (column
+default `0`; registered members typically set to `1` in ACP). **`folders_can_manage` is only on `myshowcase_moderators`.**
 
-Existing columns: `access_log_id` (PK), `showcase_id`, `user_id`, `dateline` (DATETIME), `is_valid` (INT UNSIGNED,
-default 1), `ipaddress` (VARBINARY(16)).
+### Deferred to Batch 2
 
-| Column | Type | Null | Default | Meaning |
-|---|---|---|---|---|
-| `scope_type` | TINYINT UNSIGNED | NOT NULL | `0` | `0` showcase, `1` folder. |
-| `scope_id` | INT UNSIGNED | NOT NULL | `0` | Id of the showcase or folder. |
+* `myshowcase_access_logs.scope_type` and `scope_id`.
+* Folder password verification and grants.
+* Effective moderator resolution for `folders_can_manage`.
 
-Index: `(scope_type, scope_id, user_id)`.
+### JSON sync
 
-Backfill (activation, idempotent): `UPDATE myshowcase_access_logs SET scope_type = 0, scope_id = showcase_id WHERE
-scope_id = 0`.
-
-### Engine mapping
-
-`INT` / `INT UNSIGNED` / `TINYINT UNSIGNED` / `SMALLINT UNSIGNED` / `VARCHAR` / `DATETIME` as in the
-[type table](#how-column-types-are-created-on-each-engine). `folder_id` and `folder_entry_id` are `serial` on
-PostgreSQL and `INTEGER PRIMARY KEY` on SQLite.
-
-### JSON sync exposure
-
-* Automatic showcase keys: all six `folders_*` columns (integer or VARCHAR, portable values).
-* Folders, folder entries, permissions and access logs are not synced. Counter and runtime columns such as
-  `myshowcase_folders.entry_count` are never exported.
+* The five `folders_*` showcase columns are automatic JSON keys.
+* Folder rows and folder entries are not exported.
 
 ### Dependencies
 
-After group E and the scoped password gate; after the entry-deleted event repair (folder entries must be removed when
-an entry is deleted, and `entry_count` adjusted).
+Showcase password hardening (PW1, done). Entry deletion dispatches `EntryDeletedEvent` (memberships cleaned in Batch 1).
 
 ---
 

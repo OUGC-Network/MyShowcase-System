@@ -2182,6 +2182,95 @@ const TABLES_DATA = [
     ],
     // The selected values of a multiple-choice field (decision D61): one row per entry and value, the authority of the
     // values. The entry column of the field holds a derived cache of the same values, written in the same transaction.
+    'myshowcase_folders' => [
+        'folder_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'auto_increment' => true,
+            'primary_key' => true,
+        ],
+        'public_id' => [
+            'type' => 'VARCHAR',
+            'size' => SETTINGS['slugLength'],
+            'unique_key' => true,
+        ],
+        'showcase_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'user_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'name' => [
+            'type' => 'VARCHAR',
+            'size' => 120,
+            'default' => '',
+        ],
+        'description' => [
+            'type' => 'VARCHAR',
+            'size' => 500,
+            'default' => '',
+        ],
+        'visibility' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'password' => [
+            'type' => 'VARCHAR',
+            'size' => 255,
+            'default' => '',
+        ],
+        'display_order' => [
+            'type' => 'INT',
+            'default' => 0,
+        ],
+        'dateline' => [
+            'type' => 'DATETIME',
+        ],
+        'update_dateline' => [
+            'type' => 'DATETIME',
+            'null' => true,
+        ],
+        'keys' => [
+            'folder_owner_order' => ['showcase_id', 'user_id', 'display_order'],
+            'folder_user_id' => ['user_id'],
+        ],
+    ],
+    'myshowcase_folder_entries' => [
+        'folder_entry_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'auto_increment' => true,
+            'primary_key' => true,
+        ],
+        'folder_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'entry_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'display_order' => [
+            'type' => 'INT',
+            'default' => 0,
+        ],
+        'dateline' => [
+            'type' => 'DATETIME',
+        ],
+        'unique_keys' => [
+            'folder_entry_uq' => ['folder_id', 'entry_id'],
+        ],
+        'keys' => [
+            'folder_entry_entry' => ['entry_id'],
+        ],
+    ],
     'myshowcase_field_values' => [
         'field_value_id' => [
             'type' => 'INT',
