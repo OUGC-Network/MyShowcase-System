@@ -115,4 +115,7 @@ enum UserPermissions
     public const CanManageLogs = 'can_manage_logs';
     public const CanBypassDownloadLimits = 'can_bypass_download_limits';
     public const CanBypassModeration = 'can_bypass_moderation';
+    public const FoldersCanCreate = 'folders_can_create';
+    public const FoldersCanAddOthersEntries = 'folders_can_add_others_entries';
+    public const FoldersCanSetPassword = 'folders_can_set_password';
 }

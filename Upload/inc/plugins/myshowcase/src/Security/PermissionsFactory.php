@@ -746,5 +746,23 @@ class PermissionsFactory
             'category' => 'moderation',
             'input_type' => FormTypes::PermissionBoolean,
         ],
+        UserPermissions::FoldersCanCreate => [
+            'is_group_permission' => true,
+            'is_user_permission' => true,
+            'category' => 'folders',
+            'input_type' => FormTypes::PermissionBoolean,
+        ],
+        UserPermissions::FoldersCanAddOthersEntries => [
+            'is_group_permission' => true,
+            'is_user_permission' => true,
+            'category' => 'folders',
+            'input_type' => FormTypes::PermissionBoolean,
+        ],
+        UserPermissions::FoldersCanSetPassword => [
+            'is_group_permission' => true,
+            'is_user_permission' => true,
+            'category' => 'folders',
+            'input_type' => FormTypes::PermissionBoolean,
+        ],
     ];
 }

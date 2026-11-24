@@ -1144,6 +1144,42 @@ const TABLES_DATA = [
             'class' => 'field150',
             'max' => 255,
         ],
+        'folders_enabled' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+            'category' => 'folders',
+            'input_type' => FormTypes::YesNo,
+        ],
+        'folders_label_singular' => [
+            'type' => 'VARCHAR',
+            'size' => 50,
+            'default' => '',
+            'category' => 'folders',
+            'input_type' => FormTypes::Text,
+        ],
+        'folders_label_plural' => [
+            'type' => 'VARCHAR',
+            'size' => 50,
+            'default' => '',
+            'category' => 'folders',
+            'input_type' => FormTypes::Text,
+        ],
+        'folders_multiple_membership' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 1,
+            'category' => 'folders',
+            'input_type' => FormTypes::YesNo,
+        ],
+        'folders_max_per_user' => [
+            'type' => 'SMALLINT',
+            'unsigned' => true,
+            'default' => 0,
+            'category' => 'folders',
+            'input_type' => FormTypes::Number,
+            'max' => 65535,
+        ],
         // Written only by the JSON sync engine, never by an ACP form (no category or input_type on purpose).
         'json_file' => [
             'type' => 'VARCHAR',
@@ -1758,6 +1794,21 @@ const TABLES_DATA = [
             'unsigned' => true,
             'default' => 0,
         ],
+        UserPermissions::FoldersCanCreate => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        UserPermissions::FoldersCanAddOthersEntries => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        UserPermissions::FoldersCanSetPassword => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
         //'unique_keys' => ['showcase_group_user_id' => ['showcase_id', 'group_id', 'user_id']],
     ],
     'myshowcase_moderators' => [
@@ -1788,6 +1839,11 @@ const TABLES_DATA = [
             'default' => 0,
         ],
         ModeratorPermissions::CanManageComments => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        ModeratorPermissions::FoldersCanManage => [
             'type' => 'TINYINT',
             'unsigned' => true,
             'default' => 0,

@@ -141,6 +141,9 @@ class PermissionEntity
         public ?float $can_manage_logs = null,
         public ?float $can_bypass_download_limits = null,
         public ?float $can_bypass_moderation = null,
+        public ?float $folders_can_create = null,
+        public ?float $folders_can_add_others_entries = null,
+        public ?float $folders_can_set_password = null,
         public ?array $extra_data = null,
     ) {
         if ($this->extra_data === null) {

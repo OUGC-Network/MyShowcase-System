@@ -156,6 +156,7 @@ readonly class CacheManager
                 $moderatorFields = [
                     ModeratorPermissions::EntriesCanView,
                     ModeratorPermissions::CanManageComments,
+                    ModeratorPermissions::FoldersCanManage,
                 ];
 
                 $query = $this->database->simple_select(
