@@ -22,13 +22,19 @@ def run_php(script: str, args: list[str], cwd: str, check: bool = True) -> subpr
     return subprocess.run(cmd, cwd=cwd, capture_output=True, text=True, check=check)
 
 
-def activate_with_retry(harness_board, ctx, attempts: int = 5):
+def clear_admin_lockout(board_dir: str) -> None:
+    script = os.path.join(os.path.dirname(__file__), 'clear_admin_lockout.php')
+    run_php(script, [], board_dir, check=True)
+
+
+def activate_with_retry(harness_board, ctx, attempts: int = 8):
     import time
 
     last = None
 
     for attempt in range(attempts):
-        time.sleep(0.4 + attempt * 0.25)
+        clear_admin_lockout(ctx.board)
+        time.sleep(0.5 + attempt * 0.35)
         try:
             return harness_board.activate(ctx)
         except RuntimeError as error:

@@ -20,7 +20,8 @@ sys.path.insert(0, HERE)
 from board_common import activate_with_retry, php_cmd  # noqa: E402
 
 SCENARIOS = [f'C{n:02d}' for n in range(1, 11)]
-PORTS = {'sqlite': 18460, 'mysql': 18461, 'pgsql': 18462}
+# Base ports away from tests/folders/http/board.py defaults to avoid stale php -S listeners.
+PORTS = {'sqlite': 21000, 'mysql': 21010, 'pgsql': 21020}
 
 _barrier = None
 

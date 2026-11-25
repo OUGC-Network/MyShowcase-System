@@ -45,6 +45,11 @@ def php_fixture(ctx):
         print(r.stdout[-2000:], r.stderr[-500:])
         sys.exit(f'fixture failed exit {r.returncode}')
     if not payload_lines:
+        if 'SQL Error' in r.stdout:
+            idx = r.stdout.find('SQL Error')
+            print(r.stdout[idx : idx + 600].strip())
+        elif r.stderr.strip():
+            print(r.stderr[-2000:].strip())
         sys.exit('fixture produced no output')
     return json.loads(payload_lines[-1])
 

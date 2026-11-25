@@ -24,7 +24,7 @@ $check(
 $attachCount = (int)$db->fetch_field($db->simple_select("myshowcase_data{$gallery}", 'COUNT(entry_id) AS c'), 'c');
 $check($attachCount > 0, 'folder delete preserves other entries');
 
-$delFolderEntry = $insertEntry($gallery, $memberUid, 0, 'del-folder-entry');
+$delFolderEntry = $insertEntry($gallery, $memberUid, 0, substr(md5('del-folder-entry'), 0, 10));
 $delFolderId = (int)$mg->createFolder($memberUid, 'Delete me');
 $check($mg->addEntryToFolder($delFolderId, $delFolderEntry), 'membership before folder delete');
 $check($mg->deleteFolder($delFolderId, $memberUid), 'folder delete');

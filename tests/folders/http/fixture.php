@@ -275,6 +275,9 @@ switch ($command) {
     case 'concurrency-setup':
     case 'concurrency-run':
     case 'concurrency-verify':
+        if (str_contains(strtolower((string)$db->type), 'sqlite')) {
+            $db->write_query('PRAGMA busy_timeout=60000');
+        }
         require __DIR__ . '/concurrency_handlers.php';
         break;
 
