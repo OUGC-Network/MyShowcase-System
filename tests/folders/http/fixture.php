@@ -22,6 +22,8 @@ use MyShowcase\Repository\PermissionsRepository;
 use MyShowcase\Service\FoldersManager;
 use MyShowcase\Util\BuildShowcase;
 
+use function MyShowcase\Plugin\Functions\showcaseDelete;
+
 use const MyShowcase\Plugin\Core\GUEST_GROUP_ID;
 use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
 use const MyShowcase\Plugin\Core\TABLES_DATA;
@@ -35,8 +37,10 @@ $failures = [];
 $check = static function (bool $condition, string $name) use (&$passes, &$failures): void {
     if ($condition) {
         ++$passes;
+        echo "PASS {$name}\n";
     } else {
         $failures[] = $name;
+        echo "FAIL {$name}\n";
     }
 };
 
@@ -119,6 +123,19 @@ switch ($command) {
         $mg = $manager('gallery');
         $mb = $manager('blog');
 
+        $foldersRepo = $mg->foldersRepository();
+        $foldersRepo->begin();
+        $nestedRejected = false;
+
+        try {
+            $foldersRepo->begin();
+        } catch (RuntimeException) {
+            $nestedRejected = true;
+        }
+
+        $foldersRepo->rollback();
+        $check($nestedRejected, 'nested folder transaction refused');
+
         $folderA = (int)$mg->createFolder($memberUid, 'Album A', 'desc', FolderVisibilities::Public);
         $check($folderA > 0, 'create folder in gallery');
 
@@ -164,19 +181,40 @@ switch ($command) {
 
         $check(!$mg->reorderFolders([$f1, $f1], $memberUid), 'duplicate folder ids refused');
 
-        $entryForMem = $insertEntry($gallery, $memberUid);
-        $check($mg->addEntryToFolder($folderA, $entryForMem), 'add membership');
+        $entryForMemA = $insertEntry($gallery, $memberUid, 0, 'mem-a');
+        $entryForMemB = $insertEntry($gallery, $memberUid, 0, 'mem-b');
+        $check($mg->addEntryToFolder($folderA, $entryForMemA) && $mg->addEntryToFolder($folderA, $entryForMemB), 'two memberships in gallery folder');
         $rows = $mg->listMembershipsOrdered($folderA);
         $feIds = array_keys($rows);
-        $check(count($feIds) >= 1, 'list memberships ordered');
+        $check(count($feIds) === 2, 'two memberships listed in order');
+        $reversed = array_reverse($feIds);
+        $check($mg->reorderMemberships($folderA, $reversed), 'reorder memberships');
+        $rowsAfter = $mg->listMembershipsOrdered($folderA);
+        $afterOrder = array_column($rowsAfter, 'display_order', 'folder_entry_id');
+        $check((int)($afterOrder[$reversed[0]] ?? -1) === 0 && (int)($afterOrder[$reversed[1]] ?? -1) === 1, 'membership display_order stored');
+        $beforeBadMem = (int)$db->fetch_field(
+            $db->simple_select('myshowcase_folder_entries', 'display_order', "folder_entry_id='{$feIds[0]}'"),
+            'display_order'
+        );
+        $check(!$mg->reorderMemberships($folderA, [$feIds[0], 999999]), 'invalid membership id refused');
+        $check($beforeBadMem === (int)$db->fetch_field(
+            $db->simple_select('myshowcase_folder_entries', 'display_order', "folder_entry_id='{$feIds[0]}'"),
+            'display_order'
+        ), 'membership reorder rollback');
+        $check(!$mg->reorderMemberships($folderA, [$feIds[0], $feIds[0]]), 'duplicate membership ids refused');
 
-        if (count($feIds) >= 2) {
-            $reversed = array_reverse($feIds);
-            $check($mg->reorderMemberships($folderA, $reversed), 'reorder memberships');
-        }
-
-        $wrongShowcase = $blog;
-        $check(!$mg->removeEntryFromFolder($folderB, $entryForMem), 'remove from foreign showcase folder refused');
+        $blogEntry = $insertEntry($blog, $memberUid, 0, 'blog-only');
+        $check($mb->addEntryToFolder($folderB, $blogEntry), 'blog membership for foreign removal');
+        $blogMemBefore = (int)$db->fetch_field(
+            $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$folderB}' AND entry_id='{$blogEntry}'"),
+            'c'
+        );
+        $check($blogMemBefore === 1, 'blog membership exists before cross-showcase removal');
+        $check(!$mg->removeEntryFromFolder($folderB, $blogEntry), 'remove from foreign showcase folder refused');
+        $check($blogMemBefore === (int)$db->fetch_field(
+            $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$folderB}' AND entry_id='{$blogEntry}'"),
+            'c'
+        ), 'blog membership preserved after foreign removal attempt');
 
         $guest = array_merge(PermissionsRepository::defaultValues(), PermissionsRepository::globalGroupOverrides(GUEST_GROUP_ID));
         $check(
@@ -209,10 +247,36 @@ switch ($command) {
         }
 
         $check(!$mg->createFolder(0, 'No owner'), 'refuse owner zero');
+        $check(!$mg->createFolder(999999, 'Ghost owner'), 'refuse nonexistent owner');
         $check(!$mg->createFolder($memberUid, '', 'x'), 'refuse empty folder name');
+        $check(!$mg->createFolder($memberUid, str_repeat('n', 121)), 'refuse long folder name');
+        $check(!FolderVisibilities::isValid(99) && !$mg->createFolder($memberUid, 'bad-vis', '', 99), 'refuse invalid visibility');
+        $publicA = $db->fetch_field($db->simple_select('myshowcase_folders', 'public_id', "folder_id='{$folderA}'"), 'public_id');
+        $check($mg->updateFolderMetadata($folderA, $memberUid, 'Renamed', 'new', FolderVisibilities::Members), 'metadata update');
+        $check($publicA === $db->fetch_field($db->simple_select('myshowcase_folders', 'public_id', "folder_id='{$folderA}'"), 'public_id'), 'rename preserves public_id');
+        $limitFolder = (int)$mg->createFolder($memberUid, 'Limit probe');
+        $db->update_query('myshowcase_config', ['folders_max_per_user' => 1], "showcase_id='{$gallery}'");
+        $check(!$mg->createFolder($memberUid, 'Over limit'), 'folder limit enforced');
+        $db->update_query('myshowcase_config', ['folders_max_per_user' => 0], "showcase_id='{$gallery}'");
+
+        $db->update_query('myshowcase_config', ['folders_multiple_membership' => 0], "showcase_id='{$gallery}'");
+        $singleFolder = (int)$mg->createFolder($memberUid, 'Single mem');
+        $singleEntry = $insertEntry($gallery, $memberUid, 0, 'single-mem');
+        $check($mg->addEntryToFolder($singleFolder, $singleEntry), 'single membership allowed');
+        $check(!$mg->addEntryToFolder($folderA, $singleEntry), 'second folder membership refused when disabled');
+        $db->update_query('myshowcase_config', ['folders_multiple_membership' => 1], "showcase_id='{$gallery}'");
+
+        require __DIR__ . '/domain_integrity.inc.php';
+        require __DIR__ . '/domain_lifecycle.inc.php';
 
         print(json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n");
         exit($failures === [] ? 0 : 1);
+
+    case 'concurrency-setup':
+    case 'concurrency-run':
+    case 'concurrency-verify':
+        require __DIR__ . '/concurrency_handlers.php';
+        break;
 
     default:
         fwrite(STDERR, "unknown command\n");

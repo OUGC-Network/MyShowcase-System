@@ -3,14 +3,21 @@
 
     python3 tests/folders/http/board.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N]
 """
-import argparse, json, os, subprocess, sys
+import argparse
+import json
+import os
+import subprocess
+import sys
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
 sys.path.insert(0, os.path.join(REPO, 'tests', 'json-sync', 'http'))
 
-import board  # noqa: E402
+import board as harness_board  # noqa: E402
 from acp import Acp  # noqa: E402
+
+sys.path.insert(0, HERE)
+from board_common import activate_with_retry, php_cmd  # noqa: E402
 
 p = argparse.ArgumentParser()
 p.add_argument('--engine', required=True, choices=['sqlite', 'mysql', 'pgsql'])
@@ -26,41 +33,47 @@ PORT = a.port or {'sqlite': 18450, 'mysql': 18451, 'pgsql': 18452}[a.engine]
 os.makedirs(a.scratch, exist_ok=True)
 
 
-def php_fixture(ctx, *args):
+def php_fixture(ctx):
     script = os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php')
-    cmd = ['php', script, 'run-checks', *args]
-    r = subprocess.run(cmd, cwd=ctx.board, capture_output=True, text=True)
-    lines = [l for l in r.stdout.splitlines() if l.strip()]
+    r = subprocess.run(php_cmd(script, 'run-checks'), cwd=ctx.board, capture_output=True, text=True)
+    lines = r.stdout.splitlines()
+    for line in lines:
+        if line.startswith('PASS ') or line.startswith('FAIL '):
+            print(line)
+    payload_lines = [l for l in lines if l.strip().startswith('{')]
     if r.returncode and r.returncode != 1:
         print(r.stdout[-2000:], r.stderr[-500:])
         sys.exit(f'fixture failed exit {r.returncode}')
-    if not lines:
+    if not payload_lines:
         sys.exit('fixture produced no output')
-    return json.loads(lines[-1])
+    return json.loads(payload_lines[-1])
 
 
 def main():
-    ctx = board.make_board(a.engine, a.mybb, a.scratch, PORT, pl_mode='file')
+    ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, PORT, pl_mode='file')
     try:
-        acp = board.activate(ctx)
+        acp = activate_with_retry(harness_board, ctx)
         adm = '/admin/index.php?module=myshowcase-json_sync'
         for route, name in (('blog', 'Blog'), ('gallery', 'Gallery')):
             acp.post(adm, {'action': 'run', 'mode': 'create', 'type': 'collection', 'file': f'collections/{route}.json'})
             acp.post(adm, {'action': 'run', 'mode': 'create', 'type': 'showcase', 'file': f'showcases/{route}.json', 'name': name, 'route_identifier': route})
-        subprocess.run(['php', os.path.join(REPO, 'tests', 'features', 'http', 'fresh_fixture.php'), 'enable', 'blog', 'gallery'],
-                       cwd=ctx.board, check=True, capture_output=True, text=True)
+        subprocess.run(
+            php_cmd(os.path.join(REPO, 'tests', 'features', 'http', 'fresh_fixture.php'), 'enable', 'blog', 'gallery'),
+            cwd=ctx.board,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         result = php_fixture(ctx)
         passes = int(result.get('passes', 0))
         failures = result.get('failures', [])
         for name in failures:
             print('FAIL ' + name)
-        for _ in range(passes):
-            print('PASS (aggregated)')
         print(f'{passes} passed, {len(failures)} failed')
         ctx.close()
         sys.exit(1 if failures else 0)
     except Exception:
-        board.discard_board(ctx, a.scratch)
+        harness_board.discard_board(ctx, a.scratch)
         raise
 
 
