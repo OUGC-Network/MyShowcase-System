@@ -10,7 +10,7 @@ Implemented, checked against `Upload/inc/plugins/myshowcase/Plugin/Core.php` (`T
   [Other approved changes](#other-approved-changes));
 * the password column of `myshowcase_config` (`VARCHAR` 255), which the existing schema already satisfies.
 
-Not implemented: Groups A and B and the non-schema parts of T5. Group C **tables** are implemented in Batch 1; folder UI,
+Groups A and B field and filter work remain Batch 3+. Group C **tables** and Batch 1 domain services are implemented; folder UI,
 routes and passwords are not. That covers the columns of `myshowcase_fields`
 (`display_option_image`, `display_in_filter_bar`, `enable_option_create`, `allowed_groups_create`), of `myshowcase_field_data`
 (`value_slug`, `parent_field_data_id`, `image`, `description`, `is_enabled`, `status`, `user_id`), the folder tables and the
@@ -446,8 +446,11 @@ registered usergroup (gid 2) is seeded with `folders_can_create = 1` and `folder
 Multiple-membership limits apply **per folder owner** within one showcase: an entry may belong to several folders owned by
 the same user only when `folders_multiple_membership` allows it.
 
-Batch 1 domain mutations run inside a showcase-config transaction (`FoldersRepository::begin()` with depth tracking).
-Callbacks that return `false` roll back; partial folder or membership reorders are not left applied.
+Batch 1 domain mutations run inside a single outer SQL transaction per call (`FoldersRepository::begin()` refuses
+nesting on the same repository instance). The showcase configuration row is locked with a no-op `UPDATE` on every engine
+(SQLite `BEGIN IMMEDIATE`, MySQL InnoDB row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder
+or membership reorders are not left applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`,
+`deleteForShowcaseWithLock`, `deleteForUsersWithLock`).
 
 Integrity reporting lists `folder_entries_without_entry` for a missing entry in the folder's showcase. When the same
 numeric `entry_id` exists in another showcase's data table, the report adds an informational

@@ -120,6 +120,7 @@ from the repository root. The scratch folder is new for each run and may be dele
 | B22 | `tests/import/http/access_matrix.py` (the download route, D58) | sqlite, mysql, pgsql | none (`--old-upload` is optional and not used here) | its line `cells: N; failing: M`; the table's passed is N − M and counts the matrix's **cells**, not checks (112 per engine in the owner's run); exit 1 on a failed cell |
 | B23 | `tests/harness/cleanup_test.py` (cleanup after a failed install, D252) | sqlite, mysql, pgsql | none | the checks; nothing left behind |
 | B23a | `tests/folders/http/board.py` (T5 Batch 1 folder domain on a temp board) | sqlite, mysql, pgsql | none | `N passed, M failed` |
+| B23b | `tests/folders/http/concurrency.py` (T5 folder concurrency C01–C10) | sqlite, mysql, pgsql | none | `N passed, M failed` |
 | B24 | `tests/harness/interrupt_test.py --script tests/features/http/run.py --port 18997` | sqlite only | `--script`, `--port` | the checks (D256) |
 | B25 | `tests/harness/interrupt_test.py --script tests/features/http/quote_dates.py --port 18997` | sqlite only | `--script`, `--port` | the checks |
 | B26 | `tests/harness/interrupt_test.py --script tests/features/http/moderation_restore.py --port 18997` | sqlite only | `--script`, `--port` | the checks |
