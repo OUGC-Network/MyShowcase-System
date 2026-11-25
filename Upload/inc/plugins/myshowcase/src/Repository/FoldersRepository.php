@@ -59,58 +59,62 @@ class FoldersRepository
             throw new RuntimeException('Nested folder transactions are not supported on FoldersRepository.');
         }
 
-        if ($this->connectionHasActiveTransaction()) {
-            throw new RuntimeException('Folder transaction refused: database connection is already in a transaction.');
-        }
+        FolderConnectionTransactionCoordinator::assertCanAcquire($this->database, $this);
 
         $engine = SchemaManager::engine();
 
-        if ($engine === SchemaManager::ENGINE_SQLITE) {
-            $this->database->write_query('BEGIN IMMEDIATE');
-        } else {
-            $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
+        try {
+            if ($engine === SchemaManager::ENGINE_SQLITE) {
+                $this->database->write_query('BEGIN IMMEDIATE');
+            } else {
+                $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
+            }
+        } catch (\Throwable $exception) {
+            throw new RuntimeException('Folder transaction acquisition failed: ' . $exception->getMessage(), 0, $exception);
         }
 
         $this->owns_transaction = true;
+        FolderConnectionTransactionCoordinator::registerOwner($this->database, $this);
     }
 
     public function commit(): void
     {
         if (!$this->owns_transaction) {
+            if (
+                FolderConnectionTransactionCoordinator::connectionHasFolderOwner($this->database)
+                && !FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)
+            ) {
+                throw new RuntimeException('Folder transaction refused: this repository does not own the active transaction.');
+            }
+
             return;
         }
 
+        FolderConnectionTransactionCoordinator::assertOwner($this->database, $this);
+
         $this->database->write_query('COMMIT');
         $this->owns_transaction = false;
+        FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
     }
 
     public function rollback(): void
     {
         if (!$this->owns_transaction) {
+            if (
+                FolderConnectionTransactionCoordinator::connectionHasFolderOwner($this->database)
+                && !FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)
+            ) {
+                throw new RuntimeException('Folder transaction refused: this repository does not own the active transaction.');
+            }
+
             return;
         }
 
+        FolderConnectionTransactionCoordinator::assertOwner($this->database, $this);
+
         $this->database->write_query('ROLLBACK');
         $this->owns_transaction = false;
-    }
-
-    private function connectionHasActiveTransaction(): bool
-    {
-        $driver = $this->database;
-
-        if (property_exists($driver, 'db')) {
-            $inner = $driver->db;
-
-            if ($inner instanceof \PDO && $inner->inTransaction()) {
-                return true;
-            }
-
-            if (is_object($inner) && method_exists($inner, 'inTransaction') && $inner->inTransaction()) {
-                return true;
-            }
-        }
-
-        return false;
+        FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
     }
 
     /**
