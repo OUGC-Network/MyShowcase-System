@@ -84,6 +84,7 @@ BOARD = [
     ('tests/import/http/access_matrix.py', ALL, []),
     ('tests/harness/cleanup_test.py', ALL, []),
     ('tests/folders/http/board.py', ALL, []),
+    ('tests/folders/http/concurrency.py', ALL, []),
     # the interrupt harness: a SIGINT during each of four feature runs, on SQLite only (decision D256)
     ('tests/harness/interrupt_test.py', ['sqlite'], ['--script', 'tests/features/http/run.py', '--port', '18997']),
     ('tests/harness/interrupt_test.py', ['sqlite'], ['--script', 'tests/features/http/quote_dates.py', '--port', '18997']),

@@ -79,7 +79,7 @@ function datahandler_user_delete_end(UserDataHandler &$dataHandler): UserDataHan
 
     global $db;
 
-    (new FoldersRepository($db))->deleteForUsers($userIDs);
+    (new FoldersRepository($db))->deleteForUsersWithLock($userIDs);
 
     return $dataHandler;
 }

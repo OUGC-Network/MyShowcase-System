@@ -191,7 +191,7 @@ function showcaseDelete(int $showcase_id): bool
 
     (new FieldValuesRepository($db))->deleteForShowcase((int)$showcase_id);
 
-    (new FoldersRepository($db))->deleteForShowcase((int)$showcase_id);
+    (new FoldersRepository($db))->deleteForShowcaseWithLock((int)$showcase_id);
 
     if (showcaseDataTableExists($showcase_id)) {
         showcaseDataTableDrop($showcase_id);
