@@ -28,7 +28,7 @@ def php_fixture(ctx, command: str = 'run-checks'):
         if line.startswith('PASS ') or line.startswith('FAIL '):
             print(line)
     payload_lines = [l for l in lines if l.strip().startswith('{')]
-    if r.returncode and r.returncode != 1:
+    if r.returncode not in (0, 1):
         print(r.stdout[-2000:], r.stderr[-500:])
         sys.exit(f'fixture failed exit {r.returncode}')
     if not payload_lines:
@@ -38,7 +38,12 @@ def php_fixture(ctx, command: str = 'run-checks'):
         elif r.stderr.strip():
             print(r.stderr[-2000:].strip())
         sys.exit('fixture produced no output')
-    return json.loads(payload_lines[-1])
+    result = json.loads(payload_lines[-1])
+    passes = int(result.get('passes', 0))
+    if passes <= 0:
+        sys.exit('fixture produced no checks')
+
+    return result
 
 
 def main():
@@ -57,6 +62,7 @@ def main():
     os.makedirs(a.scratch, exist_ok=True)
 
     ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, port, pl_mode='file')
+    exit_code = 2
     try:
         acp = activate_with_retry(harness_board, ctx)
         adm = '/admin/index.php?module=myshowcase-json_sync'
@@ -76,11 +82,15 @@ def main():
         for name in failures:
             print('FAIL ' + name)
         print(f'{passes} passed, {len(failures)} failed')
-        ctx.close()
-        sys.exit(1 if failures else 0)
+        exit_code = 1 if failures else 0
     except Exception:
-        harness_board.discard_board(ctx, a.scratch)
+        exit_code = 2
         raise
+    finally:
+        harness_board.discard_board(ctx, a.scratch)
+        if os.path.isdir(ctx.board):
+            sys.exit('scratch board directory was not removed')
+    sys.exit(exit_code)
 
 
 if __name__ == '__main__':

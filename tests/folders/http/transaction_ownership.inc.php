@@ -40,14 +40,23 @@ $independentPdo = static function () use ($db): PDO {
     }
 
     if ($engine === SchemaManager::ENGINE_MYSQL) {
+        $envHost = getenv('MYSQL_HOST');
         $envPort = getenv('MYSQL_PORT');
+
+        if ($envHost !== false && $envHost !== '') {
+            $host = (string)$envHost;
+        }
 
         if ($envPort !== false && $envPort !== '') {
             $port = (string)$envPort;
         }
 
-        if ($port === '' || $port === '3306') {
-            throw new RuntimeException('R11 independent MySQL requires approved scratch port MYSQL_PORT');
+        if ($host !== '127.0.0.1') {
+            throw new RuntimeException('R11 independent MySQL requires scratch host 127.0.0.1');
+        }
+
+        if ($port !== '3307') {
+            throw new RuntimeException('R11 independent MySQL requires approved scratch port 3307');
         }
 
         return new PDO(
@@ -58,14 +67,23 @@ $independentPdo = static function () use ($db): PDO {
         );
     }
 
+    $envHost = getenv('PGHOST');
     $envPort = getenv('PGPORT');
+
+    if ($envHost !== false && $envHost !== '') {
+        $host = (string)$envHost;
+    }
 
     if ($envPort !== false && $envPort !== '') {
         $port = (string)$envPort;
     }
 
-    if ($port === '' || $port === '5432') {
-        throw new RuntimeException('R11 independent PostgreSQL requires approved scratch port PGPORT');
+    if ($host !== '127.0.0.1') {
+        throw new RuntimeException('R11 independent PostgreSQL requires scratch host 127.0.0.1');
+    }
+
+    if ($port !== '5433') {
+        throw new RuntimeException('R11 independent PostgreSQL requires approved scratch port 5433');
     }
 
     return new PDO(
@@ -91,6 +109,14 @@ $outerBeginSql = static function () use ($db): string {
         SchemaManager::ENGINE_SQLITE => 'BEGIN IMMEDIATE',
         SchemaManager::ENGINE_PGSQL => 'BEGIN',
         default => 'START TRANSACTION',
+    };
+};
+
+$connectionTxnActive = static function () use ($db): ?bool {
+    return match (FolderConnectionTransactionCoordinator::connectionTransactionState($db)) {
+        FolderConnectionTransactionCoordinator::STATE_IDLE => false,
+        FolderConnectionTransactionCoordinator::STATE_ACTIVE => true,
+        default => null,
     };
 };
 
@@ -177,7 +203,16 @@ $exists = (int)$db->fetch_field(
 );
 $check($folderRefused, 'r11 C1 folder operation refused under empty external transaction');
 $check($exists === 0, 'r11 C1 folder mutation did not occur');
+$check(!FolderConnectionTransactionCoordinator::folderOwnsConnection($db, $primaryRepo), 'r11 C1 coordinator did not claim external transaction');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 sentinel not committed independently before external release');
+$db->update_query('myshowcase_folders', ['description' => 'C1 staging'], "folder_id='{$sentinelFolder}'");
+$uncommittedC1 = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
+    'description'
+);
+$check($uncommittedC1 === 'C1 staging', 'r11 C1 external owner retained control after refusal');
 $db->write_query('ROLLBACK');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 deliberate external rollback removed staging independently');
 
 // R11-C2 — external transaction with sentinel write
 $db->write_query($outerBeginSql());
@@ -193,19 +228,50 @@ try {
 
 $check($folderRefused2, 'r11 C2 folder operation refused with staged external write');
 $check(!FolderConnectionTransactionCoordinator::folderOwnsConnection($db, $primaryRepo), 'r11 C2 folder coordinator did not claim external txn');
+$stagedC2 = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'name', "folder_id='{$sentinelFolder}'"),
+    'name'
+);
+$check($stagedC2 === 'SENTINEL_C2', 'r11 C2 external sentinel still visible on owner connection after refusal');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 staged sentinel not visible independently before external rollback');
+$blockedCount = (int)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='Blocked by external txn'"),
+    'c'
+);
+$check($blockedCount === 0, 'r11 C2 attempted folder name absent');
+$db->update_query('myshowcase_folders', ['description' => 'C2 follow-up'], "folder_id='{$sentinelFolder}'");
+$c2FollowUp = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
+    'description'
+);
+$check($c2FollowUp === 'C2 follow-up', 'r11 C2 external owner still controls transaction after follow-up write');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 follow-up not committed independently before rollback');
 $db->write_query('ROLLBACK');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 external rollback removed sentinel (independent)');
 
 // R11-C3 — external owner commits after folder refusal
 $db->write_query($outerBeginSql());
 $db->update_query('myshowcase_folders', ['name' => 'SENTINEL_C3_COMMIT'], "folder_id='{$sentinelFolder}'");
+$folderRefusedC3 = false;
 
 try {
-    $mg->createFolder($memberUid, 'Still blocked', '', FolderVisibilities::Public);
+    $created3 = $mg->createFolder($memberUid, 'Still blocked', '', FolderVisibilities::Public);
+    $folderRefusedC3 = $created3 === false;
 } catch (RuntimeException) {
-    // expected
+    $folderRefusedC3 = true;
 }
 
+$check($folderRefusedC3, 'r11 C3 folder creation refused');
+$check((int)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='Still blocked'"),
+    'c'
+) === 0, 'r11 C3 attempted folder absent');
+$check((string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'name', "folder_id='{$sentinelFolder}'"),
+    'name'
+) === 'SENTINEL_C3_COMMIT', 'r11 C3 external write staged before deliberate commit');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C3 staged write not committed independently before external COMMIT');
+$check(!FolderConnectionTransactionCoordinator::folderOwnsConnection($db, $primaryRepo), 'r11 C3 coordinator did not claim external transaction');
 $db->write_query('COMMIT');
 $check($folderNameIndependent($sentinelFolder) === 'SENTINEL_C3_COMMIT', 'r11 C3 external commit persisted sentinel (independent)');
 $db->update_query('myshowcase_folders', ['name' => $baselineName], "folder_id='{$sentinelFolder}'");
@@ -247,6 +313,25 @@ $check($writeFailed, 'r11 D controlled write failure after initial mutation');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 D no partial commit visible independently');
 $check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D', 'ok', FolderVisibilities::Public), 'r11 D subsequent mutation succeeds');
 
+// R11-D auto — manager rollback after real write without manual repository rollback
+putenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE=1');
+$autoFailed = false;
+
+try {
+    $mg->createFolder($memberUid, 'R11 D auto sentinel', '', FolderVisibilities::Public);
+} catch (RuntimeException) {
+    $autoFailed = true;
+}
+
+putenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE=');
+$check($autoFailed, 'r11 D auto manager path rejected post-write failure');
+$check(!FolderConnectionTransactionCoordinator::connectionHasFolderOwner($db), 'r11 D auto ownership released after failure');
+$check((int)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='R11 D auto sentinel'"),
+    'c'
+) === 0, 'r11 D auto partial folder row absent independently');
+$check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D auto', 'ok', FolderVisibilities::Public), 'r11 D auto subsequent mutation succeeds');
+
 // R11-E — successful commit and reuse
 $db->update_query('myshowcase_folders', ['name' => $baselineName], "folder_id='{$sentinelFolder}'");
 $repoE = $mg->foldersRepository();
@@ -268,6 +353,11 @@ try {
 
 $check($reused, 'r11 E subsequent repository acquires after commit release');
 $db->update_query('myshowcase_folders', ['name' => $baselineName], "folder_id='{$sentinelFolder}'");
+
+$check(
+    FolderConnectionTransactionCoordinator::connectionTransactionState($db) === FolderConnectionTransactionCoordinator::STATE_IDLE,
+    'r11 E known idle connection before reuse probe'
+);
 
 // R11-F — owner enforcement and post-refusal connection state
 $ownerRepo = new FoldersRepository($db, $showcaseEntity);
@@ -300,13 +390,22 @@ $externalStillBlocks = false;
 $db->write_query($outerBeginSql());
 
 try {
-    $mg->createFolder($memberUid, 'R11-F blocked', '', FolderVisibilities::Public);
+    $createdF = $mg->createFolder($memberUid, 'R11-F blocked', '', FolderVisibilities::Public);
+    $externalStillBlocks = $createdF === false;
 } catch (RuntimeException) {
     $externalStillBlocks = true;
 }
 
-$check($externalStillBlocks || (int)$db->fetch_field(
-    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='R11-F blocked'"),
-    'c'
-) === 0, 'r11 F external transaction still blocks folder acquisition');
+$check($externalStillBlocks, 'r11 F external transaction still blocks folder acquisition');
 $db->write_query('ROLLBACK');
+
+FolderConnectionTransactionCoordinator::harnessSimulateIndeterminateState($db);
+$blockedRefused = false;
+
+try {
+    $mg->foldersRepository()->begin();
+} catch (RuntimeException) {
+    $blockedRefused = true;
+}
+
+$check($blockedRefused, 'r11 F unusable connection refuses further acquisition');
