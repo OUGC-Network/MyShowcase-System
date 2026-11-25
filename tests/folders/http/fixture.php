@@ -16,46 +16,30 @@ $_SERVER['REMOTE_ADDR'] ??= '127.0.0.1';
 $_SERVER['QUERY_STRING'] ??= '';
 
 $command = $argv[1] ?? '';
+$concBootstrap = str_starts_with($command, 'concurrency-');
 
-if ($command === 'concurrency-run') {
+if ($concBootstrap) {
     require __DIR__ . '/concurrency_sync.inc.php';
-    $scenario = $argv[2] ?? '';
-    $worker = (int)($argv[3] ?? -1);
-    $statePath = $argv[4] ?? '';
-
-    if ($scenario === '' || $worker < 0 || $statePath === '') {
-        fwrite(STDERR, "invalid concurrency-run argv\n");
-        exit(2);
-    }
-
-    concurrency_operation_barrier($statePath, $worker);
-}
-
-$concInitLock = null;
-
-if ($command !== 'concurrency-run' && str_starts_with($command, 'concurrency-')) {
-    $lockPath = sys_get_temp_dir() . '/myshowcase-conc-init-' . md5(getcwd()) . '.lock';
-    $concInitLock = fopen($lockPath, 'c+');
-
-    if ($concInitLock !== false) {
-        flock($concInitLock, LOCK_EX);
-    }
+    concurrency_bootstrap_enter(getcwd() ?: '.');
 }
 
 require './inc/init.php';
 
-if ($concInitLock !== false && $concInitLock !== null) {
-    flock($concInitLock, LOCK_UN);
-    fclose($concInitLock);
-}
+global $db, $cache;
 
-if (isset($db) && str_contains(strtolower((string)$db->type), 'sqlite')) {
-    $db->write_query('PRAGMA busy_timeout=60000');
+if ($concBootstrap) {
+    concurrency_bootstrap_exit();
+
+    if (isset($db)) {
+        concurrency_configure_sqlite_connection($db);
+    }
 }
 
 use MyShowcase\Enum\FolderVisibilities;
+use MyShowcase\Repository\FoldersRepository;
 use MyShowcase\Repository\PermissionsRepository;
 use MyShowcase\Service\FoldersManager;
+use MyShowcase\Service\SchemaManager;
 use MyShowcase\Util\BuildShowcase;
 
 use function MyShowcase\Plugin\Functions\showcaseDelete;
@@ -63,8 +47,6 @@ use function MyShowcase\Plugin\Functions\showcaseDelete;
 use const MyShowcase\Plugin\Core\GUEST_GROUP_ID;
 use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
 use const MyShowcase\Plugin\Core\TABLES_DATA;
-
-global $db, $cache;
 
 $passes = 0;
 $failures = [];
@@ -170,6 +152,50 @@ switch ($command) {
 
         $foldersRepo->rollback();
         $check($nestedRejected, 'nested folder transaction refused');
+
+        $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
+        $secondRepo = new FoldersRepository($db, $showcaseEntity);
+        $foldersRepo->begin();
+        $secondOuterBegin = false;
+
+        try {
+            $secondRepo->begin();
+            $secondOuterBegin = true;
+        } catch (RuntimeException) {
+            $secondOuterBegin = false;
+        }
+
+        $foldersRepo->rollback();
+
+        if ($secondOuterBegin) {
+            $secondRepo->rollback();
+        }
+
+        $check(!$secondOuterBegin || $secondRepo->ownsTransaction() === false, 'second repository instance rollback clears ownership');
+
+        $outerBegin = match (SchemaManager::engine()) {
+            SchemaManager::ENGINE_SQLITE => 'BEGIN IMMEDIATE',
+            SchemaManager::ENGINE_PGSQL => 'BEGIN',
+            default => 'START TRANSACTION',
+        };
+        $db->write_query($outerBegin);
+        $beforeOuter = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c'), 'c');
+        $nestedWhileOuter = false;
+
+        try {
+            $foldersRepo->begin();
+            $nestedWhileOuter = true;
+        } catch (RuntimeException) {
+            $nestedWhileOuter = false;
+        }
+
+        if ($nestedWhileOuter) {
+            $foldersRepo->rollback();
+        }
+
+        $db->write_query('ROLLBACK');
+        $afterOuter = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c'), 'c');
+        $check($beforeOuter === $afterOuter, 'outer transaction rollback unchanged folder count');
 
         $folderA = (int)$mg->createFolder($memberUid, 'Album A', 'desc', FolderVisibilities::Public);
         $check($folderA > 0, 'create folder in gallery');

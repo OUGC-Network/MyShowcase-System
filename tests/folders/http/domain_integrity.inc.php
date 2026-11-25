@@ -5,25 +5,39 @@ declare(strict_types=1);
 use MyShowcase\Enum\FolderVisibilities;
 
 $reportPath = dirname(__DIR__, 2) . '/features/http/integrity_report.php';
-$php = getenv('PHP_BINARY') ?: (getenv('PHP_BIN') ?: 'php');
-$proc = proc_open(
-    [$php, $reportPath],
-    [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
-    $pipes,
-    getcwd() ?: '.'
-);
-$stdout = $proc && is_resource($pipes[1]) ? (string)stream_get_contents($pipes[1]) : '';
-$stderr = $proc && is_resource($pipes[2]) ? (string)stream_get_contents($pipes[2]) : '';
-if (is_resource($pipes[1] ?? null)) {
-    fclose($pipes[1]);
-}
-if (is_resource($pipes[2] ?? null)) {
-    fclose($pipes[2]);
-}
-$exit = is_resource($proc) ? proc_close($proc) : 1;
-$clean = json_decode($stdout, true);
-$check($exit === 0 && is_array($clean) && isset($clean['orphans']), 'integrity report executed');
-$cleanOrphans = is_array($clean) ? array_sum(array_column($clean['orphans'] ?? [], 'count')) : -1;
+
+$integrityReport = static function () use ($reportPath, $check): array {
+    $php = getenv('PHP_BINARY') ?: (getenv('PHP_BIN') ?: 'php');
+    $proc = proc_open(
+        [$php, $reportPath],
+        [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+        $pipes,
+        getcwd() ?: '.'
+    );
+    $stdout = $proc && is_resource($pipes[1]) ? (string)stream_get_contents($pipes[1]) : '';
+    $stderr = $proc && is_resource($pipes[2]) ? (string)stream_get_contents($pipes[2]) : '';
+    if (is_resource($pipes[1] ?? null)) {
+        fclose($pipes[1]);
+    }
+    if (is_resource($pipes[2] ?? null)) {
+        fclose($pipes[2]);
+    }
+    $exit = is_resource($proc) ? proc_close($proc) : 1;
+    $decoded = json_decode($stdout, true);
+    $check(
+        $exit === 0 && is_array($decoded) && isset($decoded['orphans'], $decoded['information']),
+        'integrity report executed with expected JSON'
+    );
+
+    if ($exit !== 0 || !is_array($decoded)) {
+        throw new RuntimeException('integrity report failed: ' . trim($stderr !== '' ? $stderr : $stdout));
+    }
+
+    return $decoded;
+};
+
+$clean = $integrityReport();
+$cleanOrphans = array_sum(array_column($clean['orphans'] ?? [], 'count'));
 $check($cleanOrphans === 0, 'integrity report clean before corruption fixtures');
 
 $badShowcase = 9_999_999;
@@ -86,7 +100,7 @@ $db->insert_query('myshowcase_folder_entries', [
     'dateline' => $when(),
 ]);
 
-$corrupt = json_decode((string)shell_exec('php ' . escapeshellarg($reportPath) . ' 2>/dev/null'), true) ?: [];
+$corrupt = $integrityReport();
 $orphans = $corrupt['orphans'] ?? [];
 $check(($orphans['folders_without_showcase']['count'] ?? 0) === 1, 'integrity finds folder without showcase');
 $check(($orphans['folders_without_user']['count'] ?? 0) === 1, 'integrity finds folder without user');
@@ -99,6 +113,6 @@ $check($infoCount >= 1, 'integrity reports possible cross showcase hint');
 $db->delete_query('myshowcase_folder_entries', "folder_id='{$badFolder}' OR folder_id='9999997' OR folder_id='{$collideFolder}'");
 $db->delete_query('myshowcase_folders', "folder_id='{$badFolder}' OR showcase_id='{$badShowcase}' OR user_id IN ('{$badUser}','0') OR folder_id='{$collideFolder}'");
 
-$after = json_decode((string)shell_exec('php ' . escapeshellarg($reportPath) . ' 2>/dev/null'), true) ?: [];
+$after = $integrityReport();
 $afterCount = array_sum(array_column($after['orphans'] ?? [], 'count'));
 $check($afterCount === 0, 'integrity report clean after removing corruption fixtures');

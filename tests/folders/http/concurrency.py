@@ -1,12 +1,13 @@
 #!/usr/bin/env python3
 """Folder concurrency harness (T5 Batch 1 corrective). One fresh board per scenario, three engines.
 
-    python3 tests/folders/http/concurrency.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N]
+    python3 tests/folders/http/concurrency.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N] [--scenario C01]
 """
 import argparse
 import json
 import multiprocessing
 import os
+import shutil
 import subprocess
 import sys
 import time
@@ -45,17 +46,19 @@ def _json_payload(text: str) -> dict:
     return json.loads(lines[-1])
 
 
-def tune_sqlite_board(board_dir: str) -> None:
-    db_path = os.path.join(board_dir, 'inc', 'board.db')
-
-    if not os.path.isfile(db_path):
-        return
-
-    subprocess.run(
-        [php_binary(), '-r', f'$p=new PDO("sqlite:{db_path}");$p->exec("PRAGMA journal_mode=WAL");$p->exec("PRAGMA busy_timeout=60000");'],
-        check=True,
-        capture_output=True,
-    )
+def release_board(ctx, scratch_sub: str) -> None:
+    """Stop servers, drop remote DBs (mysql/pgsql), then remove the board tree (sqlite file lives here)."""
+    try:
+        ctx.close()
+    finally:
+        board_dir = ctx.board
+        if os.path.isdir(board_dir):
+            shutil.rmtree(board_dir, ignore_errors=True)
+        if os.path.isdir(scratch_sub):
+            shutil.rmtree(scratch_sub, ignore_errors=True)
+        log = os.path.join(scratch_sub, f'php_{ctx.engine}.log')
+        if os.path.isfile(log):
+            os.remove(log)
 
 
 def prepare_showcases(ctx, acp):
@@ -113,9 +116,6 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
     if server_ctx is not None and server_ctx.server is not None:
         server_ctx.stop()
 
-    if os.path.isfile(os.path.join(board_dir, 'inc', 'board.db')):
-        tune_sqlite_board(board_dir)
-
     setup = subprocess.run(
         php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-setup', scenario, state_path),
         cwd=board_dir,
@@ -142,6 +142,22 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         merged['phase_a_workers'] = outcomes
         with open(state_path, 'w', encoding='utf-8') as handle:
             json.dump(merged, handle)
+        verify_a = subprocess.run(
+            php_cmd(
+                os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'),
+                'concurrency-verify',
+                scenario,
+                state_path,
+                'a',
+            ),
+            cwd=board_dir,
+            capture_output=True,
+            text=True,
+            timeout=WORKER_TIMEOUT,
+        )
+        if verify_a.returncode != 0:
+            detail = verify_a.stdout.strip() or verify_a.stderr
+            return False, f'phase A verify failed: {detail}', outcomes
         setup_b = subprocess.run(
             php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-setup-b', scenario, state_path),
             cwd=board_dir,
@@ -181,14 +197,19 @@ def main():
     p.add_argument('--mybb', default=os.environ.get('MYBB_SOURCE', ''))
     p.add_argument('--scratch', required=True)
     p.add_argument('--port', type=int, default=0)
+    p.add_argument('--scenario', default='', help='Run a single scenario (e.g. C01); default runs C01–C10.')
     a = p.parse_args()
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
     port = a.port or PORTS[a.engine]
     os.makedirs(a.scratch, exist_ok=True)
+    scenarios = [a.scenario.upper()] if a.scenario else SCENARIOS
+    for scenario in scenarios:
+        if scenario not in SCENARIOS:
+            sys.exit(f'unknown scenario {scenario}')
     passed = 0
     failed = 0
-    for scenario in SCENARIOS:
+    for scenario in scenarios:
         sub = os.path.join(a.scratch, scenario.lower())
         os.makedirs(sub, exist_ok=True)
         ctx = harness_board.make_board(a.engine, a.mybb, sub, port + int(scenario[1:]), pl_mode='file')
@@ -203,11 +224,14 @@ def main():
             else:
                 failed += 1
                 print(f'FAIL {scenario} ({a.engine}) {detail[:500]}')
-            ctx.close()
         except Exception as exc:
             harness_board.discard_board(ctx, sub)
             raise exc
+        finally:
+            release_board(ctx, sub)
     print(f'{passed} passed, {failed} failed')
+    if len(scenarios) < len(SCENARIOS):
+        print(f'NOTE: partial run ({len(scenarios)} scenario(s)); not a complete concurrency matrix.')
     sys.exit(1 if failed else 0)
 
 

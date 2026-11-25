@@ -104,6 +104,41 @@ function concurrency_read_worker_outcomes(string $statePath): ?array
     return [$left, $right];
 }
 
+function concurrency_bootstrap_enter(string $boardCwd): void
+{
+    $path = sys_get_temp_dir() . '/myshowcase-bootstrap-' . md5($boardCwd) . '.lock';
+    $handle = fopen($path, 'c+');
+
+    if ($handle === false || !flock($handle, LOCK_EX)) {
+        throw new RuntimeException('Concurrency bootstrap lock could not be acquired.');
+    }
+
+    $GLOBALS['_conc_bootstrap_fp'] = $handle;
+}
+
+function concurrency_bootstrap_exit(): void
+{
+    $handle = $GLOBALS['_conc_bootstrap_fp'] ?? null;
+
+    if (is_resource($handle)) {
+        flock($handle, LOCK_UN);
+        fclose($handle);
+    }
+
+    unset($GLOBALS['_conc_bootstrap_fp']);
+}
+
+/** @param DB_SQLite|object $db */
+function concurrency_configure_sqlite_connection(object $db): void
+{
+    if (!str_contains(strtolower((string)($db->type ?? '')), 'sqlite')) {
+        return;
+    }
+
+    $db->write_query('PRAGMA busy_timeout=60000');
+    $db->write_query('PRAGMA journal_mode=WAL');
+}
+
 function concurrency_reset_worker_outcomes(string $statePath): void
 {
     $dir = concurrency_state_dir($statePath);

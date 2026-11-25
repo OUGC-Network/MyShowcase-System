@@ -76,8 +76,8 @@ class FoldersRepository
             return;
         }
 
-        $this->owns_transaction = false;
         $this->database->write_query('COMMIT');
+        $this->owns_transaction = false;
     }
 
     public function rollback(): void
@@ -86,8 +86,8 @@ class FoldersRepository
             return;
         }
 
-        $this->owns_transaction = false;
         $this->database->write_query('ROLLBACK');
+        $this->owns_transaction = false;
     }
 
     /**
