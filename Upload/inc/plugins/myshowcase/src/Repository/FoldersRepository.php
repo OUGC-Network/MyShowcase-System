@@ -13,6 +13,7 @@ use PostgresPdoDbDriver;
 use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Service\SchemaManager;
 use MyShowcase\Util\StringUtil;
+use RuntimeException;
 
 use function MyShowcase\Plugin\Functions\omitEmptyAutoIncrement;
 use function MyShowcase\Plugin\Functions\sanitizeTableFieldValue;
@@ -32,7 +33,8 @@ class FoldersRepository
         SchemaManager::ENGINE_SQLITE => 'BEGIN',
     ];
 
-    private int $transaction_depth = 0;
+  /** True when this instance opened the outer folder transaction on the connection. */
+    private bool $owns_transaction = false;
 
     public function __construct(
         private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
@@ -45,13 +47,11 @@ class FoldersRepository
         $this->showcase = $showcase;
     }
 
-    /** @return bool true when this call opened the outer transaction */
-    public function begin(): bool
+    /** Opens the outer folder transaction on this connection. Nested calls are refused. */
+    public function begin(): void
     {
-        if ($this->transaction_depth > 0) {
-            ++$this->transaction_depth;
-
-            return false;
+        if ($this->owns_transaction) {
+            throw new RuntimeException('Nested folder transactions are not supported on FoldersRepository.');
         }
 
         $engine = SchemaManager::engine();
@@ -62,44 +62,112 @@ class FoldersRepository
             $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
         }
 
-        $this->transaction_depth = 1;
-
-        return true;
+        $this->owns_transaction = true;
     }
 
     public function commit(): void
     {
-        if ($this->transaction_depth === 0) {
+        if (!$this->owns_transaction) {
             return;
         }
 
-        --$this->transaction_depth;
-
-        if ($this->transaction_depth === 0) {
-            $this->database->write_query('COMMIT');
-        }
+        $this->owns_transaction = false;
+        $this->database->write_query('COMMIT');
     }
 
     public function rollback(): void
     {
-        if ($this->transaction_depth === 0) {
+        if (!$this->owns_transaction) {
             return;
         }
 
-        $this->transaction_depth = 0;
+        $this->owns_transaction = false;
         $this->database->write_query('ROLLBACK');
     }
 
-    /** Locks the showcase configuration row for folder mutations on this showcase. */
+    /**
+     * Serializes folder mutations on one showcase by locking its configuration row.
+     *
+     * SQLite: the row-changing statement runs inside BEGIN IMMEDIATE, which takes the database write lock.
+     * MySQL (InnoDB): UPDATE on the indexed primary key acquires an exclusive row lock until COMMIT.
+     * PostgreSQL: the same UPDATE locks the row; SELECT … FOR UPDATE is not used because the PDO driver
+     * cannot hold a FOR UPDATE cursor through MyBB's query API on every code path.
+     */
     public function lockShowcaseConfig(int $showcase_id): void
     {
         $prefix = $this->database->table_prefix;
         $table = $prefix . 'myshowcase_config';
 
-        // PostgreSQL PDO cannot SELECT ... FOR UPDATE through the driver's cursor; a no-op UPDATE locks the row on every engine.
         $this->database->write_query(
             "UPDATE {$table} SET showcase_id='{$showcase_id}' WHERE showcase_id='{$showcase_id}'"
         );
+    }
+
+    public function deleteForEntryWithShowcaseLock(int $showcase_id, int $entry_id): void
+    {
+        $this->begin();
+
+        try {
+            $this->lockShowcaseConfig($showcase_id);
+            (new FolderEntriesRepository($this->database))->deleteForEntry($showcase_id, $entry_id);
+            $this->commit();
+        } catch (\Throwable $exception) {
+            $this->rollback();
+
+            throw $exception;
+        }
+    }
+
+    public function deleteForShowcaseWithLock(int $showcase_id): void
+    {
+        $this->begin();
+
+        try {
+            $this->lockShowcaseConfig($showcase_id);
+            $this->deleteForShowcaseUnlocked($showcase_id);
+            $this->commit();
+        } catch (\Throwable $exception) {
+            $this->rollback();
+
+            throw $exception;
+        }
+    }
+
+    /**
+     * @param int[] $user_ids
+     */
+    public function deleteForUsersWithLock(array $user_ids): void
+    {
+        $user_ids = array_values(array_filter(array_map('intval', $user_ids), static fn(int $id): bool => $id > 0));
+
+        if ($user_ids === []) {
+            return;
+        }
+
+        $list = implode("','", $user_ids);
+        $showcase_ids = [];
+
+        foreach ($this->queryFolders(["user_id IN ('{$list}')"], 'showcase_id') as $folder) {
+            $showcase_ids[(int)$folder['showcase_id']] = true;
+        }
+
+        $showcase_ids = array_keys($showcase_ids);
+        sort($showcase_ids);
+
+        $this->begin();
+
+        try {
+            foreach ($showcase_ids as $showcase_id) {
+                $this->lockShowcaseConfig($showcase_id);
+            }
+
+            $this->deleteForUsersUnlocked($user_ids);
+            $this->commit();
+        } catch (\Throwable $exception) {
+            $this->rollback();
+
+            throw $exception;
+        }
     }
 
     /**
@@ -258,6 +326,19 @@ class FoldersRepository
 
     public function deleteForShowcase(int $showcase_id): void
     {
+        $this->deleteForShowcaseWithLock($showcase_id);
+    }
+
+    /**
+     * @param int[] $user_ids
+     */
+    public function deleteForUsers(array $user_ids): void
+    {
+        $this->deleteForUsersWithLock($user_ids);
+    }
+
+    private function deleteForShowcaseUnlocked(int $showcase_id): void
+    {
         $entries = new FolderEntriesRepository($this->database);
         $entries->deleteForShowcase($showcase_id);
         $this->database->delete_query(self::TABLE, "showcase_id='{$showcase_id}'");
@@ -266,14 +347,8 @@ class FoldersRepository
     /**
      * @param int[] $user_ids
      */
-    public function deleteForUsers(array $user_ids): void
+    private function deleteForUsersUnlocked(array $user_ids): void
     {
-        $user_ids = array_values(array_filter(array_map('intval', $user_ids), static fn(int $id): bool => $id > 0));
-
-        if ($user_ids === []) {
-            return;
-        }
-
         $list = implode("','", $user_ids);
         $entries = new FolderEntriesRepository($this->database);
 

@@ -32,7 +32,7 @@ class FoldersManager
     {
         $showcase_id = (int)$this->context->showcase->showcase_id;
 
-        if (!$this->validateOwnerAndShowcase($showcase_id, $owner_user_id)) {
+        if ($owner_user_id <= 0) {
             return false;
         }
 
@@ -49,7 +49,7 @@ class FoldersManager
         return $this->withShowcaseLock(
             $showcase_id,
             function (array $settings) use ($showcase_id, $owner_user_id, $name, $description, $visibility): int|false {
-                if (!$this->folders->userExists($owner_user_id)) {
+                if (!$this->folders->userExists($owner_user_id) || !$this->folders->showcaseExists($showcase_id)) {
                     return false;
                 }
 
@@ -166,7 +166,11 @@ class FoldersManager
                     'folder_id, user_id, showcase_id'
                 );
 
-                if ($folder === [] || !$this->entryExists($showcase_id, $entry_id)) {
+                if ($folder === []) {
+                    return false;
+                }
+
+                if (!$this->entryExists($showcase_id, $entry_id)) {
                     return false;
                 }
 
@@ -346,13 +350,6 @@ class FoldersManager
         ]);
     }
 
-    private function validateOwnerAndShowcase(int $showcase_id, int $owner_user_id): bool
-    {
-        return $owner_user_id > 0
-            && $this->folders->userExists($owner_user_id)
-            && $this->folders->showcaseExists($showcase_id);
-    }
-
     private function entryExists(int $showcase_id, int $entry_id): bool
     {
         if ($entry_id <= 0) {
@@ -390,16 +387,13 @@ class FoldersManager
      */
     private function withShowcaseLock(int $showcase_id, callable $callback): mixed
     {
-        $own_transaction = $this->folders->begin();
-
         try {
+            $this->folders->begin();
             $this->folders->lockShowcaseConfig($showcase_id);
             $settings = $this->folders->readFolderSettings($showcase_id);
 
             if ($settings === [] || !$this->folders->showcaseExists($showcase_id)) {
-                if ($own_transaction) {
-                    $this->folders->rollback();
-                }
+                $this->folders->rollback();
 
                 return false;
             }
@@ -407,22 +401,16 @@ class FoldersManager
             $result = $callback($settings);
 
             if ($result === false) {
-                if ($own_transaction) {
-                    $this->folders->rollback();
-                }
+                $this->folders->rollback();
 
                 return false;
             }
 
-            if ($own_transaction) {
-                $this->folders->commit();
-            }
+            $this->folders->commit();
 
             return $result;
         } catch (\Throwable $exception) {
-            if ($own_transaction) {
-                $this->folders->rollback();
-            }
+            $this->folders->rollback();
 
             throw $exception;
         }
