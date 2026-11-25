@@ -148,6 +148,8 @@ function showcaseDelete(int $showcase_id): bool
 
     $hookArguments = hooksRun('showcase_delete_start', $hookArguments);
 
+    (new FoldersRepository($db))->deleteForShowcaseWithLock((int)$showcase_id);
+
     foreach (
         array_column(iterator_to_array($showcase->context->permissions_repository->queryPermissions(query_fields: ['permission_id']), false), 'permission_id')
         as $permission_id
@@ -191,13 +193,9 @@ function showcaseDelete(int $showcase_id): bool
 
     (new FieldValuesRepository($db))->deleteForShowcase((int)$showcase_id);
 
-    (new FoldersRepository($db))->deleteForShowcaseWithLock((int)$showcase_id);
-
     if (showcaseDataTableExists($showcase_id)) {
         showcaseDataTableDrop($showcase_id);
     }
-
-    $db->delete_query('myshowcase_config', "showcase_id='{$showcase_id}'");
 
     return true;
 }

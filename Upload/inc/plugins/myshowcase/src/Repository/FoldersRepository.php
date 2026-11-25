@@ -47,7 +47,12 @@ class FoldersRepository
         $this->showcase = $showcase;
     }
 
-    /** Opens the outer folder transaction on this connection. Nested calls are refused. */
+    public function ownsTransaction(): bool
+    {
+        return $this->owns_transaction;
+    }
+
+    /** Opens the outer folder transaction on this connection. Nested calls on this instance are refused. */
     public function begin(): void
     {
         if ($this->owns_transaction) {
@@ -103,6 +108,37 @@ class FoldersRepository
         );
     }
 
+    /** Row lock on the owner account to serialize against user deletion (all supported engines). */
+    public function lockUserRow(int $user_id): void
+    {
+        if ($user_id <= 0) {
+            return;
+        }
+
+        $prefix = $this->database->table_prefix;
+        $table = $prefix . 'users';
+
+        $this->database->write_query("UPDATE {$table} SET uid='{$user_id}' WHERE uid='{$user_id}'");
+    }
+
+    /** Locks every showcase configuration row in stable order for account-wide folder cleanup. */
+    public function lockAllShowcaseConfigurations(): void
+    {
+        $showcase_ids = [];
+
+        $query = $this->database->simple_select('myshowcase_config', 'showcase_id');
+
+        while ($row = $this->database->fetch_array($query)) {
+            $showcase_ids[] = (int)$row['showcase_id'];
+        }
+
+        sort($showcase_ids);
+
+        foreach ($showcase_ids as $showcase_id) {
+            $this->lockShowcaseConfig($showcase_id);
+        }
+    }
+
     public function deleteForEntryWithShowcaseLock(int $showcase_id, int $entry_id): void
     {
         $this->begin();
@@ -125,6 +161,7 @@ class FoldersRepository
         try {
             $this->lockShowcaseConfig($showcase_id);
             $this->deleteForShowcaseUnlocked($showcase_id);
+            $this->database->delete_query('myshowcase_config', "showcase_id='{$showcase_id}'");
             $this->commit();
         } catch (\Throwable $exception) {
             $this->rollback();
@@ -144,23 +181,14 @@ class FoldersRepository
             return;
         }
 
-        $list = implode("','", $user_ids);
-        $showcase_ids = [];
-
-        foreach ($this->queryFolders(["user_id IN ('{$list}')"], 'showcase_id') as $folder) {
-            $showcase_ids[(int)$folder['showcase_id']] = true;
-        }
-
-        $showcase_ids = array_keys($showcase_ids);
-        sort($showcase_ids);
-
         $this->begin();
 
         try {
-            foreach ($showcase_ids as $showcase_id) {
-                $this->lockShowcaseConfig($showcase_id);
+            foreach ($user_ids as $user_id) {
+                $this->lockUserRow($user_id);
             }
 
+            $this->lockAllShowcaseConfigurations();
             $this->deleteForUsersUnlocked($user_ids);
             $this->commit();
         } catch (\Throwable $exception) {

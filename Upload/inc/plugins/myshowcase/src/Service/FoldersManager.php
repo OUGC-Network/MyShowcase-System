@@ -49,6 +49,8 @@ class FoldersManager
         return $this->withShowcaseLock(
             $showcase_id,
             function (array $settings) use ($showcase_id, $owner_user_id, $name, $description, $visibility): int|false {
+                $this->folders->lockUserRow($owner_user_id);
+
                 if (!$this->folders->userExists($owner_user_id) || !$this->folders->showcaseExists($showcase_id)) {
                     return false;
                 }
@@ -387,8 +389,11 @@ class FoldersManager
      */
     private function withShowcaseLock(int $showcase_id, callable $callback): mixed
     {
+        $acquired = false;
+
         try {
             $this->folders->begin();
+            $acquired = true;
             $this->folders->lockShowcaseConfig($showcase_id);
             $settings = $this->folders->readFolderSettings($showcase_id);
 
@@ -410,7 +415,9 @@ class FoldersManager
 
             return $result;
         } catch (\Throwable $exception) {
-            $this->folders->rollback();
+            if ($acquired && $this->folders->ownsTransaction()) {
+                $this->folders->rollback();
+            }
 
             throw $exception;
         }
