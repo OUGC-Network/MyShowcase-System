@@ -446,11 +446,20 @@ registered usergroup (gid 2) is seeded with `folders_can_create = 1` and `folder
 Multiple-membership limits apply **per folder owner** within one showcase: an entry may belong to several folders owned by
 the same user only when `folders_multiple_membership` allows it.
 
-Batch 1 domain mutations run inside a single outer SQL transaction per call (`FoldersRepository::begin()` refuses
-nesting on the same repository instance). The showcase configuration row is locked with a no-op `UPDATE` on every engine
-(SQLite `BEGIN IMMEDIATE`, MySQL InnoDB row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder
-or membership reorders are not left applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`,
-`deleteForShowcaseWithLock`, `deleteForUsersWithLock`).
+Batch 1 domain mutations run inside a single outer SQL transaction per call. An internal
+`FolderConnectionTransactionCoordinator` (not public API) binds ownership to the physical PDO connection MyBB uses for
+writes (`write_link` on MySQL/PostgreSQL PDO drivers, inner `db` on SQLite), not to a single `FoldersRepository` instance.
+At most one folder-owned transaction may be active per connection; only the acquiring repository may `COMMIT` or
+`ROLLBACK`. Nested `begin()` on the same repository is refused. A second repository on the same connection is refused before
+any conflicting `START TRANSACTION` / `BEGIN`. Externally opened transactions (raw SQL or other services) are detected via
+`PDO::inTransaction()` on that connection where supported; folder mutations then fail with a controlled technical error
+without committing or rolling back external work. Unknown transaction state is not treated as idle. This is connection
+ownership only; cross-connection/process ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row
+locks, and user-row locks as before. `FoldersManager` propagates acquisition failures as exceptions on the protected paths.
+The showcase configuration row is locked with a no-op `UPDATE` on every engine (SQLite `BEGIN IMMEDIATE`, MySQL InnoDB
+row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder or membership reorders are not left
+applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`, `deleteForShowcaseWithLock`,
+`deleteForUsersWithLock`).
 
 Integrity reporting lists `folder_entries_without_entry` for a missing entry in the folder's showcase. When the same
 numeric `entry_id` exists in another showcase's data table, the report adds an informational
