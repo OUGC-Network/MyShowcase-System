@@ -19,23 +19,10 @@ from acp import Acp  # noqa: E402
 sys.path.insert(0, HERE)
 from board_common import activate_with_retry, php_cmd  # noqa: E402
 
-p = argparse.ArgumentParser()
-p.add_argument('--engine', required=True, choices=['sqlite', 'mysql', 'pgsql'])
-p.add_argument('--mybb', default=os.environ.get('MYBB_SOURCE', ''))
-p.add_argument('--scratch', required=True)
-p.add_argument('--port', type=int, default=0)
-a = p.parse_args()
 
-if not a.mybb or not os.path.isdir(a.mybb):
-    sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
-
-PORT = a.port or {'sqlite': 18450, 'mysql': 18451, 'pgsql': 18452}[a.engine]
-os.makedirs(a.scratch, exist_ok=True)
-
-
-def php_fixture(ctx):
+def php_fixture(ctx, command: str = 'run-checks'):
     script = os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php')
-    r = subprocess.run(php_cmd(script, 'run-checks'), cwd=ctx.board, capture_output=True, text=True)
+    r = subprocess.run(php_cmd(script, command), cwd=ctx.board, capture_output=True, text=True)
     lines = r.stdout.splitlines()
     for line in lines:
         if line.startswith('PASS ') or line.startswith('FAIL '):
@@ -55,7 +42,21 @@ def php_fixture(ctx):
 
 
 def main():
-    ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, PORT, pl_mode='file')
+    p = argparse.ArgumentParser()
+    p.add_argument('--engine', required=True, choices=['sqlite', 'mysql', 'pgsql'])
+    p.add_argument('--mybb', default=os.environ.get('MYBB_SOURCE', ''))
+    p.add_argument('--scratch', required=True)
+    p.add_argument('--port', type=int, default=0)
+    p.add_argument('--command', default='run-checks', choices=['run-checks', 'transaction-ownership'])
+    a = p.parse_args()
+
+    if not a.mybb or not os.path.isdir(a.mybb):
+        sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
+
+    port = a.port or {'sqlite': 18450, 'mysql': 18451, 'pgsql': 18452}[a.engine]
+    os.makedirs(a.scratch, exist_ok=True)
+
+    ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, port, pl_mode='file')
     try:
         acp = activate_with_retry(harness_board, ctx)
         adm = '/admin/index.php?module=myshowcase-json_sync'
@@ -69,7 +70,7 @@ def main():
             capture_output=True,
             text=True,
         )
-        result = php_fixture(ctx)
+        result = php_fixture(ctx, a.command)
         passes = int(result.get('passes', 0))
         failures = result.get('failures', [])
         for name in failures:

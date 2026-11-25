@@ -79,12 +79,12 @@ if ($command === 'concurrency-setup') {
             $state['folder_id'] = (int)$mg->createFolder($uid, 'Dup target');
             $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'dup-entry');
         })(),
-        'C04' => (static function () use ($db, $gallery, $mg, $uid, $insertEntry, &$state): void {
+        'C04' => (static function () use ($db, $gallery, $uid, &$state): void {
             $db->update_query('myshowcase_config', ['folders_max_per_user' => 0], "showcase_id='{$gallery}'");
             $db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')");
             $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}' AND user_id='{$uid}'");
-            $state['seed_folder'] = (int)$mg->createFolder($uid, 'Seed');
-            $state['entry_id'] = $insertEntry($gallery, $uid, 0, substr(md5('c4-entry'), 0, 10));
+            $state['subcase'] = '4a';
+            $state['phase'] = 'a';
         })(),
         'C05' => (static function () use ($mg, $uid, $gallery, $insertEntry, &$state): void {
             $state['folder_id'] = (int)$mg->createFolder($uid, 'Race folder');
@@ -126,22 +126,59 @@ if ($command === 'concurrency-setup-b') {
     $scenario = $argv[2] ?? '';
     $statePath = $argv[3] ?? '';
 
-    if ($scenario !== 'C08') {
+    if (!in_array($scenario, ['C04', 'C08'], true)) {
         fwrite(STDERR, "unsupported setup-b scenario\n");
         exit(2);
     }
 
     $state = concurrency_read_state($statePath);
-    $phaseAUid = (int)($state['phase_a_uid'] ?? 0);
-    $uid = $concurrencyMember(true);
     $mg = $manager('gallery');
-    $state['phase_a_uid'] = $phaseAUid;
-    $state['uid'] = $uid;
-    $state['phase'] = 'b';
-    $state['folder_id'] = (int)$mg->createFolder($uid, 'Owned before delete');
+    $gallery = (int)($state['gallery'] ?? 0);
+    $insertEntry = static function (int $sid, int $owner, string $tag) use ($db): int {
+        $public = substr(md5($tag . microtime(true)), 0, 10);
+        $now = str_contains(strtolower((string)$db->type), 'sqlite') ? (string)TIME_NOW : gmdate('Y-m-d H:i:s', TIME_NOW);
+        $row = [
+            'public_id' => $public,
+            'entry_slug_custom' => 'c4',
+            'post_hash' => $public,
+            'user_id' => $owner,
+            'username' => 'u' . $owner,
+            'subject' => 'C4 entry',
+            'message' => 'x',
+            'dateline' => $now,
+            'update_dateline' => $now,
+            'status' => 1,
+            'is_closed' => 0,
+            'is_sticky' => 0,
+            'views' => 0,
+            'title' => 'C4 entry',
+            'image' => '',
+            'caption' => '',
+            'category' => 1,
+        ];
+
+        return (int)$db->insert_query("myshowcase_data{$sid}", $row);
+    };
+
+    if ($scenario === 'C08') {
+        $phaseAUid = (int)($state['phase_a_uid'] ?? 0);
+        $uid = $concurrencyMember(true);
+        $state['phase_a_uid'] = $phaseAUid;
+        $state['uid'] = $uid;
+        $state['phase'] = 'b';
+        $state['folder_id'] = (int)$mg->createFolder($uid, 'Owned before delete');
+    } else {
+        $uid = (int)($state['uid'] ?? 0);
+        $state['folder_id'] = (int)$mg->createFolder($uid, 'Membership seed');
+        $state['entry_a'] = $insertEntry($gallery, $uid, 'c4-a');
+        $state['entry_b'] = $insertEntry($gallery, $uid, 'c4-b');
+        $state['subcase'] = '4b';
+        $state['phase'] = 'b';
+    }
+
     concurrency_reset_worker_outcomes($statePath);
     concurrency_write_state($statePath, $state);
-    echo json_encode(['ok' => true, 'scenario' => $scenario, 'phase' => 'b'], JSON_UNESCAPED_SLASHES) . "\n";
+    echo json_encode(['ok' => true, 'scenario' => $scenario, 'phase' => $state['phase']], JSON_UNESCAPED_SLASHES) . "\n";
     exit(0);
 }
 
@@ -160,16 +197,29 @@ if ($command === 'concurrency-run') {
         exit(2);
     }
 
+    global $db;
+
+    $sqliteStatus = [];
+
+    if (isset($db) && str_contains(strtolower((string)$db->type), 'sqlite')) {
+        concurrency_configure_sqlite_connection($db);
+        $sqliteStatus = concurrency_probe_sqlite_database_file(getcwd() ?: '.');
+        $sqliteStatus['worker_configured'] = true;
+        concurrency_close_sqlite_statements($db);
+    }
+
     concurrency_operation_barrier($statePath, $worker);
 
     $outcome = [
         'worker' => $worker,
         'scenario' => $scenario,
         'phase' => (string)($state['phase'] ?? 'a'),
+        'subcase' => (string)($state['subcase'] ?? ''),
         'ok' => false,
         'error' => '',
         'stage' => 'operation',
         'bootstrap' => 'complete',
+        'sqlite' => $sqliteStatus,
     ];
 
     try {
@@ -180,9 +230,13 @@ if ($command === 'concurrency-run') {
                 (int)$state['entry_id']
             ),
             'C03' => $outcome['ok'] = $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']),
-            'C04' => $outcome['ok'] = $worker === 0
-                ? (int)$mg->createFolder($uid, 'Append ' . $worker) > 0
-                : $mg->addEntryToFolder((int)$state['seed_folder'], (int)$state['entry_id']),
+            'C04' => $outcome['ok'] = match ((string)($state['subcase'] ?? '4a')) {
+                '4b' => $mg->addEntryToFolder(
+                    (int)$state['folder_id'],
+                    $worker === 0 ? (int)$state['entry_a'] : (int)$state['entry_b']
+                ),
+                default => (int)$mg->createFolder($uid, 'Append ' . $worker) > 0,
+            },
             'C05' => $outcome = $worker === 0
                 ? ['worker' => 0, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->deleteFolder((int)$state['folder_id'], $uid), 'error' => '']
                 : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'error' => ''],
@@ -280,6 +334,40 @@ if ($command === 'concurrency-verify') {
     $uid = (int)($state['uid'] ?? 0);
     $mg = $manager('gallery');
 
+    if ($verifyPhase === '4a' && $scenario === 'C04') {
+        $phaseA = $state['subcase_4a_workers'] ?? null;
+
+        if (!is_array($phaseA) || !isset($phaseA[0], $phaseA[1])) {
+            echo json_encode(['scenario' => $scenario, 'subcase' => '4a', 'ok' => false, 'reason' => 'missing C04-A outcomes'], JSON_UNESCAPED_SLASHES) . "\n";
+            exit(1);
+        }
+
+        $checks = [];
+        $ok = true;
+        $fail = static function (string $name, bool $condition) use (&$checks, &$ok): void {
+            $checks[] = ['check' => $name, 'pass' => $condition];
+            $ok = $ok && $condition;
+        };
+        $fail('C04-A worker0 folder append', (bool)$phaseA[0]['ok']);
+        $fail('C04-A worker1 folder append', (bool)$phaseA[1]['ok']);
+        $orders = [];
+        $query = $db->simple_select(
+            'myshowcase_folders',
+            'folder_id, display_order',
+            "showcase_id='{$gallery}' AND user_id='{$uid}' AND name LIKE 'Append %'",
+            ['order_by' => 'display_order', 'order_dir' => 'ASC']
+        );
+
+        while ($row = $db->fetch_array($query)) {
+            $orders[] = (int)$row['display_order'];
+        }
+
+        $fail('C04-A two append folders', count($orders) === 2);
+        $fail('C04-A distinct folder display_order', count($orders) === count(array_unique($orders)));
+        echo json_encode(['scenario' => $scenario, 'subcase' => '4a', 'ok' => $ok, 'checks' => $checks, 'workers' => $phaseA], JSON_UNESCAPED_SLASHES) . "\n";
+        exit($ok ? 0 : 1);
+    }
+
     if ($verifyPhase === 'a' && $scenario === 'C08') {
         $phaseA = $state['phase_a_workers'] ?? null;
 
@@ -364,25 +452,33 @@ if ($command === 'concurrency-verify') {
             $fail('one final membership pair', $final === 1);
         })(),
         'C04' => (static function () use ($db, $gallery, $uid, $state, $w0, $w1, $fail, $mg): void {
-            $fail('worker0 folder append succeeded', (bool)$w0['ok']);
-            $fail('worker1 membership append succeeded', (bool)$w1['ok']);
-            $orders = [];
-            $query = $db->simple_select(
-                'myshowcase_folders',
-                'folder_id, display_order, name',
-                "showcase_id='{$gallery}' AND user_id='{$uid}' AND name LIKE 'Append %'",
-                ['order_by' => 'display_order', 'order_dir' => 'ASC']
-            );
+            $phaseA = $state['subcase_4a_workers'] ?? null;
 
-            while ($row = $db->fetch_array($query)) {
-                $orders[] = (int)$row['display_order'];
+            if (is_array($phaseA) && isset($phaseA[0], $phaseA[1])) {
+                $fail('C04-A worker0 folder append', (bool)$phaseA[0]['ok']);
+                $fail('C04-A worker1 folder append', (bool)$phaseA[1]['ok']);
+                $orders = [];
+                $query = $db->simple_select(
+                    'myshowcase_folders',
+                    'folder_id, display_order',
+                    "showcase_id='{$gallery}' AND user_id='{$uid}' AND name LIKE 'Append %'",
+                    ['order_by' => 'display_order', 'order_dir' => 'ASC']
+                );
+
+                while ($row = $db->fetch_array($query)) {
+                    $orders[] = (int)$row['display_order'];
+                }
+
+                $fail('C04-A two append folders', count($orders) === 2);
+                $fail('C04-A distinct folder display_order', count($orders) === 2 && $orders[0] < $orders[1]);
             }
 
-            $fail('one append folder created', count($orders) === 1);
-            $memberships = $mg->listMembershipsOrdered((int)$state['seed_folder']);
-            $fail('seed folder membership exists', count($memberships) >= 1);
+            $fail('C04-B worker0 membership append', (bool)$w0['ok']);
+            $fail('C04-B worker1 membership append', (bool)$w1['ok']);
+            $memberships = $mg->listMembershipsOrdered((int)$state['folder_id']);
+            $fail('C04-B two memberships', count($memberships) === 2);
             $memOrders = array_column($memberships, 'display_order');
-            $fail('membership display_order deterministic', count($memOrders) === count(array_unique($memOrders)));
+            $fail('C04-B distinct membership display_order', count($memOrders) === count(array_unique($memOrders)));
         })(),
         'C05' => (static function () use ($db, $state, $w0, $w1, $fail): void {
             $fail('folder delete succeeded', (bool)$w0['ok']);

@@ -135,8 +135,69 @@ function concurrency_configure_sqlite_connection(object $db): void
         return;
     }
 
-    $db->write_query('PRAGMA busy_timeout=60000');
-    $db->write_query('PRAGMA journal_mode=WAL');
+    if (!isset($db->db)) {
+        return;
+    }
+
+    $inner = $db->db;
+
+    if ($inner instanceof PDO) {
+        $inner->exec('PRAGMA busy_timeout=60000');
+    } elseif (is_object($inner) && method_exists($inner, 'exec')) {
+        $inner->exec('PRAGMA busy_timeout=60000');
+    }
+
+    concurrency_close_sqlite_statements($db);
+}
+
+/** @param DB_SQLite|object $db */
+function concurrency_close_sqlite_statements(object $db): void
+{
+    if (!isset($db->query_objects) || !is_array($db->query_objects)) {
+        return;
+    }
+
+    foreach ($db->query_objects as $query) {
+        if ($query instanceof PDOStatement) {
+            $query->closeCursor();
+        }
+    }
+
+    $db->query_objects = [];
+}
+
+/**
+ * Read PRAGMA values on a throwaway PDO handle so the worker MyBB connection keeps no open statements.
+ *
+ * @return array{journal_mode: string, busy_timeout_ms: int}
+ */
+function concurrency_probe_sqlite_database_file(string $boardCwd): array
+{
+    $path = rtrim($boardCwd, '/') . '/inc/board.db';
+
+    if (!is_file($path)) {
+        throw new RuntimeException('SQLite board database missing: ' . $path);
+    }
+
+    $pdo = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+    $busy = (int)$pdo->query('PRAGMA busy_timeout')->fetchColumn();
+    $journal = (string)$pdo->query('PRAGMA journal_mode')->fetchColumn();
+
+    return ['journal_mode' => $journal, 'busy_timeout_ms' => $busy];
+}
+
+function concurrency_assert_sqlite_worker_ready(object $db, string $boardCwd): void
+{
+    concurrency_configure_sqlite_connection($db);
+    $status = concurrency_probe_sqlite_database_file($boardCwd);
+
+    if ($status['busy_timeout_ms'] < 1000) {
+        throw new RuntimeException('SQLite busy_timeout not configured (got ' . $status['busy_timeout_ms'] . ').');
+    }
+
+    if ($status['journal_mode'] !== '' && !str_contains(strtolower($status['journal_mode']), 'wal')) {
+        throw new RuntimeException('SQLite journal_mode is not WAL (got ' . $status['journal_mode'] . ').');
+    }
 }
 
 function concurrency_reset_worker_outcomes(string $statePath): void

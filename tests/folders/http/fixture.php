@@ -16,7 +16,12 @@ $_SERVER['REMOTE_ADDR'] ??= '127.0.0.1';
 $_SERVER['QUERY_STRING'] ??= '';
 
 $command = $argv[1] ?? '';
-$concBootstrap = str_starts_with($command, 'concurrency-');
+$concBootstrap = in_array($command, [
+    'concurrency-setup',
+    'concurrency-setup-b',
+    'concurrency-run',
+    'concurrency-verify',
+], true);
 
 if ($concBootstrap) {
     require __DIR__ . '/concurrency_sync.inc.php';
@@ -140,62 +145,7 @@ switch ($command) {
         $mg = $manager('gallery');
         $mb = $manager('blog');
 
-        $foldersRepo = $mg->foldersRepository();
-        $foldersRepo->begin();
-        $nestedRejected = false;
-
-        try {
-            $foldersRepo->begin();
-        } catch (RuntimeException) {
-            $nestedRejected = true;
-        }
-
-        $foldersRepo->rollback();
-        $check($nestedRejected, 'nested folder transaction refused');
-
-        $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
-        $secondRepo = new FoldersRepository($db, $showcaseEntity);
-        $foldersRepo->begin();
-        $secondOuterBegin = false;
-
-        try {
-            $secondRepo->begin();
-            $secondOuterBegin = true;
-        } catch (RuntimeException) {
-            $secondOuterBegin = false;
-        }
-
-        $foldersRepo->rollback();
-
-        if ($secondOuterBegin) {
-            $secondRepo->rollback();
-        }
-
-        $check(!$secondOuterBegin || $secondRepo->ownsTransaction() === false, 'second repository instance rollback clears ownership');
-
-        $outerBegin = match (SchemaManager::engine()) {
-            SchemaManager::ENGINE_SQLITE => 'BEGIN IMMEDIATE',
-            SchemaManager::ENGINE_PGSQL => 'BEGIN',
-            default => 'START TRANSACTION',
-        };
-        $db->write_query($outerBegin);
-        $beforeOuter = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c'), 'c');
-        $nestedWhileOuter = false;
-
-        try {
-            $foldersRepo->begin();
-            $nestedWhileOuter = true;
-        } catch (RuntimeException) {
-            $nestedWhileOuter = false;
-        }
-
-        if ($nestedWhileOuter) {
-            $foldersRepo->rollback();
-        }
-
-        $db->write_query('ROLLBACK');
-        $afterOuter = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c'), 'c');
-        $check($beforeOuter === $afterOuter, 'outer transaction rollback unchanged folder count');
+        require __DIR__ . '/transaction_ownership.inc.php';
 
         $folderA = (int)$mg->createFolder($memberUid, 'Album A', 'desc', FolderVisibilities::Public);
         $check($folderA > 0, 'create folder in gallery');
@@ -330,6 +280,46 @@ switch ($command) {
         require __DIR__ . '/domain_integrity.inc.php';
         require __DIR__ . '/domain_lifecycle.inc.php';
 
+        print(json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n");
+        exit($failures === [] ? 0 : 1);
+
+    case 'concurrency-prepare-sqlite':
+        require_once __DIR__ . '/concurrency_sync.inc.php';
+
+        if (isset($db)) {
+            concurrency_configure_sqlite_connection($db);
+            $status = concurrency_probe_sqlite_database_file(getcwd() ?: '.');
+            echo json_encode(['ok' => true, 'sqlite' => $status], JSON_UNESCAPED_SLASHES) . "\n";
+            exit(0);
+        }
+        fwrite(STDERR, "database not initialized\n");
+        exit(2);
+
+    case 'transaction-ownership':
+        $gallery = $showcaseId('gallery');
+
+        if ($gallery <= 0) {
+            fwrite(STDERR, "transaction-ownership requires gallery showcase\n");
+            exit(2);
+        }
+
+        $memberUid = (int)$db->fetch_field($db->simple_select('users', 'uid', "username='member1'", ['limit' => 1]), 'uid');
+
+        if ($memberUid <= 0) {
+            require_once MYBB_ROOT . 'inc/datahandlers/user.php';
+            $password = bin2hex(random_bytes(10));
+            $handler = new UserDataHandler('insert');
+            $handler->set_data([
+                'username' => 'member1', 'password' => $password, 'password2' => $password,
+                'email' => 'member1@example.localhost', 'email2' => 'member1@example.localhost',
+                'usergroup' => REGISTERED_GROUP_ID, 'regip' => '127.0.0.1',
+            ]);
+            $handler->validate_user() && $handler->insert_user();
+            $memberUid = (int)$db->fetch_field($db->simple_select('users', 'uid', "username='member1'"), 'uid');
+        }
+
+        $mg = $manager('gallery');
+        require __DIR__ . '/transaction_ownership.inc.php';
         print(json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n");
         exit($failures === [] ? 0 : 1);
 

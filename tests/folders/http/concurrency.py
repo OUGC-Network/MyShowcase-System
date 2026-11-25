@@ -10,7 +10,6 @@ import os
 import shutil
 import subprocess
 import sys
-import time
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 REPO = os.path.abspath(os.path.join(HERE, '..', '..', '..'))
@@ -25,6 +24,15 @@ SCENARIOS = [f'C{n:02d}' for n in range(1, 11)]
 PORTS = {'sqlite': 21000, 'mysql': 21010, 'pgsql': 21020}
 
 WORKER_TIMEOUT = 120
+TWO_PHASE = {'C04', 'C08'}
+
+
+def _realpath_under(path: str, root: str) -> str:
+    real = os.path.realpath(path)
+    base = os.path.realpath(root)
+    if real == base or real.startswith(base + os.sep):
+        return real
+    raise ValueError(f'refuse to touch path outside scratch: {path} (root {root})')
 
 
 def _worker(args):
@@ -46,19 +54,71 @@ def _json_payload(text: str) -> dict:
     return json.loads(lines[-1])
 
 
-def release_board(ctx, scratch_sub: str) -> None:
-    """Stop servers, drop remote DBs (mysql/pgsql), then remove the board tree (sqlite file lives here)."""
+def prepare_sqlite_board(board_dir: str) -> dict:
+    """Set persistent SQLite pragmas without loading MyBB (avoids CLI/server lock interaction)."""
+    db_path = os.path.join(board_dir, 'inc', 'board.db')
+
+    if not os.path.isfile(db_path):
+        raise FileNotFoundError(db_path)
+
+    script = (
+        f'$pdo=new PDO("sqlite:{db_path}",null,null,[PDO::ATTR_ERRMODE=>PDO::ERRMODE_EXCEPTION]);'
+        '$pdo->exec("PRAGMA journal_mode=WAL");'
+        '$pdo->exec("PRAGMA busy_timeout=60000");'
+        '$jm=(string)$pdo->query("PRAGMA journal_mode")->fetchColumn();'
+        '$bt=(int)$pdo->query("PRAGMA busy_timeout")->fetchColumn();'
+        'echo json_encode(["journal_mode"=>$jm,"busy_timeout_ms"=>$bt]);'
+    )
+    proc = subprocess.run([php_binary(), '-r', script], capture_output=True, text=True, check=True, timeout=30)
+    return json.loads(proc.stdout.strip())
+
+
+def save_scenario_evidence(scratch_root: str, scenario: str, engine: str, payload: dict) -> str:
+    _realpath_under(scratch_root, scratch_root)
+    path = os.path.join(scratch_root, f'{scenario.lower()}-{engine}-evidence.json')
+    with open(path, 'w', encoding='utf-8') as handle:
+        json.dump(payload, handle, indent=2)
+    return path
+
+
+def release_board(ctx, scratch_sub: str, scratch_root: str, *, discarded: bool) -> list[str]:
+    """Stop servers, drop remote DBs, remove only paths under scratch_root."""
+    problems: list[str] = []
+
     try:
         ctx.close()
-    finally:
-        board_dir = ctx.board
-        if os.path.isdir(board_dir):
-            shutil.rmtree(board_dir, ignore_errors=True)
-        if os.path.isdir(scratch_sub):
-            shutil.rmtree(scratch_sub, ignore_errors=True)
-        log = os.path.join(scratch_sub, f'php_{ctx.engine}.log')
-        if os.path.isfile(log):
+    except Exception as error:
+        problems.append(f'ctx.close: {error}')
+
+    if discarded:
+        return problems
+
+    board_dir = ctx.board
+    try:
+        board_real = _realpath_under(board_dir, scratch_root)
+        sub_real = _realpath_under(scratch_sub, scratch_root)
+    except ValueError as error:
+        problems.append(str(error))
+        return problems
+
+    if os.path.isdir(board_real):
+        shutil.rmtree(board_real)
+        if os.path.exists(board_real):
+            problems.append(f'board directory still exists: {board_real}')
+
+    if os.path.isdir(sub_real):
+        shutil.rmtree(sub_real)
+        if os.path.exists(sub_real):
+            problems.append(f'scenario directory still exists: {sub_real}')
+
+    log = os.path.join(scratch_sub, f'php_{ctx.engine}.log')
+    if os.path.isfile(log):
+        try:
             os.remove(log)
+        except OSError as error:
+            problems.append(f'log remove: {error}')
+
+    return problems
 
 
 def prepare_showcases(ctx, acp):
@@ -76,23 +136,30 @@ def prepare_showcases(ctx, acp):
 
 
 def _validate_worker_process(worker: int, proc: subprocess.CompletedProcess[str]) -> tuple[dict, str | None]:
+    diag = {
+        'worker': worker,
+        'exit': proc.returncode,
+        'stdout_tail': proc.stdout[-4000:],
+        'stderr_tail': proc.stderr[-2000:] if proc.stderr else '',
+    }
     if proc.returncode not in (0, 1):
-        return {}, f'worker {worker} exit {proc.returncode}: ' + (proc.stderr or proc.stdout)[-400:]
+        return diag, f'worker {worker} exit {proc.returncode}: ' + json.dumps(diag)
     try:
         payload = _json_payload(proc.stdout)
     except (json.JSONDecodeError, ValueError) as error:
-        body = proc.stdout[-600:] + (proc.stderr[-300:] if proc.stderr else '')
-        return {}, f'worker {worker} invalid JSON: {error} {body}'
+        return diag, f'worker {worker} invalid JSON: {error} body={json.dumps(diag)}'
     if int(payload.get('worker', -9)) != worker:
-        return {}, f'worker {worker} id mismatch in payload'
+        return diag, f'worker {worker} id mismatch in payload'
+    if proc.returncode == 1 and not str(payload.get('error', '')).strip():
+        return {**diag, 'payload': payload}, f'worker {worker} exit 1 without error field (not domain refusal)'
     if payload.get('error'):
-        return {}, f'worker {worker} reported error: {payload["error"]}'
+        return {**diag, 'payload': payload}, f'worker {worker} reported error: {payload["error"]}'
     if 'ok' not in payload or 'scenario' not in payload:
-        return {}, f'worker {worker} missing outcome fields'
+        return diag, f'worker {worker} missing outcome fields'
     return payload, None
 
 
-def run_workers(board_dir: str, scenario: str, state_path: str) -> tuple[list[dict], str | None]:
+def run_workers(board_dir: str, scenario: str, state_path: str) -> tuple[list[dict], list[dict], str | None]:
     args = [(scenario, wid, state_path, board_dir) for wid in (0, 1)]
     with multiprocessing.Pool(2) as pool:
         first = pool.apply_async(_worker, (args[0],))
@@ -100,21 +167,49 @@ def run_workers(board_dir: str, scenario: str, state_path: str) -> tuple[list[di
         try:
             results = [first.get(timeout=WORKER_TIMEOUT + 30), second.get(timeout=WORKER_TIMEOUT + 30)]
         except multiprocessing.TimeoutError:
-            return [], 'worker pool timed out'
+            return [], [], 'worker pool timed out'
     if len(results) != 2:
-        return [], f'expected 2 worker results, got {len(results)}'
-    outcomes = []
+        return [], [], f'expected 2 worker results, got {len(results)}'
+    outcomes: list[dict] = []
+    diagnostics: list[dict] = []
     for worker_id, proc in enumerate(results):
         payload, error = _validate_worker_process(worker_id, proc)
         if error:
-            return [], error
+            if isinstance(payload, dict) and payload:
+                diagnostics.append(payload)
+            return outcomes, diagnostics, error
         outcomes.append(payload)
-    return outcomes, None
+    return outcomes, diagnostics, None
 
 
-def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None) -> tuple[bool, str, list[dict]]:
+def _run_verify(board_dir: str, scenario: str, state_path: str, phase: str = 'full') -> tuple[bool, dict | None, str]:
+    verify = subprocess.run(
+        php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-verify', scenario, state_path, phase),
+        cwd=board_dir,
+        capture_output=True,
+        text=True,
+        timeout=WORKER_TIMEOUT,
+    )
+    detail = verify.stdout.strip() or verify.stderr
+    if verify.returncode != 0:
+        return False, None, detail
+    try:
+        payload = _json_payload(verify.stdout)
+    except (json.JSONDecodeError, ValueError):
+        return False, None, 'verify produced invalid JSON'
+    if not payload.get('ok'):
+        return False, payload, detail
+    return True, payload, detail
+
+
+def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None) -> tuple[bool, str, dict]:
+    result: dict = {'workers': [], 'verifier': None, 'diagnostics': []}
+
     if server_ctx is not None and server_ctx.server is not None:
         server_ctx.stop()
+
+    if os.path.isfile(os.path.join(board_dir, 'inc', 'board.db')):
+        prepare_sqlite_board(board_dir)
 
     setup = subprocess.run(
         php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-setup', scenario, state_path),
@@ -124,40 +219,34 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         timeout=WORKER_TIMEOUT,
     )
     if setup.returncode != 0:
-        return False, setup.stderr or setup.stdout, []
+        return False, setup.stderr or setup.stdout, result
     try:
         setup_payload = _json_payload(setup.stdout)
     except (json.JSONDecodeError, ValueError):
-        return False, 'setup produced invalid JSON', []
+        return False, 'setup produced invalid JSON', result
     if not setup_payload.get('ok'):
-        return False, 'setup reported failure', []
+        return False, 'setup reported failure', result
 
-    outcomes, worker_error = run_workers(board_dir, scenario, state_path)
+    outcomes, diagnostics, worker_error = run_workers(board_dir, scenario, state_path)
+    result['workers'].extend(outcomes)
+    result['diagnostics'].extend(diagnostics)
     if worker_error:
-        return False, worker_error, outcomes
+        return False, worker_error, result
 
-    if scenario == 'C08':
+    if scenario in TWO_PHASE:
         with open(state_path, encoding='utf-8') as handle:
             merged = json.load(handle)
-        merged['phase_a_workers'] = outcomes
+        key = 'phase_a_workers' if scenario == 'C08' else 'subcase_4a_workers'
+        merged[key] = outcomes
         with open(state_path, 'w', encoding='utf-8') as handle:
             json.dump(merged, handle)
-        verify_a = subprocess.run(
-            php_cmd(
-                os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'),
-                'concurrency-verify',
-                scenario,
-                state_path,
-                'a',
-            ),
-            cwd=board_dir,
-            capture_output=True,
-            text=True,
-            timeout=WORKER_TIMEOUT,
-        )
-        if verify_a.returncode != 0:
-            detail = verify_a.stdout.strip() or verify_a.stderr
-            return False, f'phase A verify failed: {detail}', outcomes
+
+        phase = 'a' if scenario == 'C08' else '4a'
+        ok_a, payload_a, detail_a = _run_verify(board_dir, scenario, state_path, phase)
+        if not ok_a:
+            result['verifier'] = payload_a
+            return False, f'phase verify failed: {detail_a}', result
+
         setup_b = subprocess.run(
             php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-setup-b', scenario, state_path),
             cwd=board_dir,
@@ -166,29 +255,18 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
             timeout=WORKER_TIMEOUT,
         )
         if setup_b.returncode != 0:
-            return False, setup_b.stderr or setup_b.stdout, outcomes
-        outcomes_b, worker_error_b = run_workers(board_dir, scenario, state_path)
+            return False, setup_b.stderr or setup_b.stdout, result
+        outcomes_b, diagnostics_b, worker_error_b = run_workers(board_dir, scenario, state_path)
+        result['workers'].extend(outcomes_b)
+        result['diagnostics'].extend(diagnostics_b)
         if worker_error_b:
-            return False, worker_error_b, outcomes + outcomes_b
-        outcomes = outcomes_b
+            return False, worker_error_b, result
 
-    verify = subprocess.run(
-        php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-verify', scenario, state_path),
-        cwd=board_dir,
-        capture_output=True,
-        text=True,
-        timeout=WORKER_TIMEOUT,
-    )
-    if verify.returncode != 0:
-        detail = verify.stdout.strip() or verify.stderr
-        return False, detail, outcomes
-    try:
-        payload = _json_payload(verify.stdout)
-    except (json.JSONDecodeError, ValueError):
-        return False, 'verify produced invalid JSON', outcomes
-    if not payload.get('ok'):
-        return False, verify.stdout.strip(), outcomes
-    return True, verify.stdout.strip().splitlines()[-1], outcomes
+    ok, payload, detail = _run_verify(board_dir, scenario, state_path)
+    result['verifier'] = payload
+    if not ok:
+        return False, detail, result
+    return True, json.dumps(payload), result
 
 
 def main():
@@ -201,8 +279,9 @@ def main():
     a = p.parse_args()
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
+    scratch_root = os.path.realpath(a.scratch)
+    os.makedirs(scratch_root, exist_ok=True)
     port = a.port or PORTS[a.engine]
-    os.makedirs(a.scratch, exist_ok=True)
     scenarios = [a.scenario.upper()] if a.scenario else SCENARIOS
     for scenario in scenarios:
         if scenario not in SCENARIOS:
@@ -210,25 +289,30 @@ def main():
     passed = 0
     failed = 0
     for scenario in scenarios:
-        sub = os.path.join(a.scratch, scenario.lower())
+        sub = os.path.join(scratch_root, scenario.lower())
         os.makedirs(sub, exist_ok=True)
         ctx = harness_board.make_board(a.engine, a.mybb, sub, port + int(scenario[1:]), pl_mode='file')
+        discarded = False
         try:
             acp = activate_with_retry(harness_board, ctx)
             prepare_showcases(ctx, acp)
             state_path = os.path.join(sub, 'state.json')
-            ok, detail, outcomes = run_scenario(ctx.board, scenario, state_path, ctx)
+            ok, detail, evidence = run_scenario(ctx.board, scenario, state_path, ctx)
+            save_scenario_evidence(scratch_root, scenario, a.engine, {'ok': ok, 'detail': detail, **evidence})
             if ok:
                 passed += 1
-                print(f'PASS {scenario} ({a.engine}) workers={json.dumps(outcomes)}')
+                print(f'PASS {scenario} ({a.engine}) {detail[:1200]}')
             else:
                 failed += 1
-                print(f'FAIL {scenario} ({a.engine}) {detail[:500]}')
-        except Exception as exc:
+                print(f'FAIL {scenario} ({a.engine}) {detail}')
+        except Exception:
             harness_board.discard_board(ctx, sub)
-            raise exc
+            discarded = True
+            raise
         finally:
-            release_board(ctx, sub)
+            problems = release_board(ctx, sub, scratch_root, discarded=discarded)
+            if problems:
+                raise RuntimeError('scratch cleanup failed: ' + '; '.join(problems))
     print(f'{passed} passed, {failed} failed')
     if len(scenarios) < len(SCENARIOS):
         print(f'NOTE: partial run ({len(scenarios)} scenario(s)); not a complete concurrency matrix.')
