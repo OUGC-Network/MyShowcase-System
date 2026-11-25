@@ -4,19 +4,31 @@ declare(strict_types=1);
 
 /**
  * Concurrency scenario commands for tests/folders/http/concurrency.py.
- * Requires fixture.php bootstrap ($db, $manager, $showcaseId, $insertEntry, $check globals/helpers).
  */
 
 use MyShowcase\Enum\FolderVisibilities;
+use MyShowcase\Repository\FoldersRepository;
 use MyShowcase\Util\BuildShowcase;
 
+use function MyShowcase\Plugin\Functions\showcaseDataTableExists;
 use function MyShowcase\Plugin\Functions\showcaseDelete;
 
-$concurrencyMember = static function () use ($db): int {
-    $uid = (int)$db->fetch_field($db->simple_select('users', 'uid', "username='conc_member'", ['limit' => 1]), 'uid');
+require_once __DIR__ . '/concurrency_sync.inc.php';
 
-    if ($uid > 0) {
-        return $uid;
+$concurrencyMember = static function (bool $recreate = false) use ($db): int {
+    $existing = (int)$db->fetch_field(
+        $db->simple_select('users', 'uid', "username='conc_member'", ['limit' => 1]),
+        'uid'
+    );
+
+    if ($existing > 0 && !$recreate) {
+        return $existing;
+    }
+
+    if ($existing > 0) {
+        require_once MYBB_ROOT . 'inc/datahandlers/user.php';
+        $handler = new UserDataHandler('delete');
+        $handler->delete_user([$existing], 1);
     }
 
     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
@@ -27,114 +39,120 @@ $concurrencyMember = static function () use ($db): int {
         'email' => 'conc@example.localhost', 'email2' => 'conc@example.localhost',
         'usergroup' => 2, 'regip' => '127.0.0.1',
     ]);
-    $handler->validate_user() && $handler->insert_user();
+
+    if ($handler->validate_user()) {
+        $handler->insert_user();
+    }
 
     return (int)$db->fetch_field($db->simple_select('users', 'uid', "username='conc_member'"), 'uid');
 };
 
-$readState = static function (string $path): array {
-    return is_file($path) ? (json_decode((string)file_get_contents($path), true) ?: []) : [];
-};
-
-$writeState = static function (string $path, array $state): void {
-    file_put_contents($path, json_encode($state, JSON_UNESCAPED_SLASHES));
-};
-
-$appendOutcome = static function (string $path, array $row) use ($readState, $writeState): void {
-    $state = $readState($path);
-    $state['outcomes'] ??= [];
-    $state['outcomes'][] = $row;
-    $writeState($path, $state);
+$emitOutcome = static function (array $outcome, string $statePath, int $worker): void {
+    concurrency_write_worker_outcome($statePath, $worker, $outcome);
+    echo json_encode($outcome, JSON_UNESCAPED_SLASHES) . "\n";
 };
 
 if ($command === 'concurrency-setup') {
-        $scenario = $argv[2] ?? '';
-        $statePath = $argv[3] ?? '';
-        $gallery = (int)$showcaseId('gallery');
-        $uid = $concurrencyMember();
-        $mg = $manager('gallery');
-        $state = ['scenario' => $scenario, 'gallery' => $gallery, 'uid' => $uid, 'outcomes' => []];
+    $scenario = $argv[2] ?? '';
+    $statePath = $argv[3] ?? '';
+    $gallery = (int)$showcaseId('gallery');
+    $blog = (int)$showcaseId('blog');
+    $uid = $concurrencyMember();
+    $mg = $manager('gallery');
+    $state = ['scenario' => $scenario, 'gallery' => $gallery, 'blog' => $blog, 'uid' => $uid, 'phase' => 'a'];
+    concurrency_reset_worker_outcomes($statePath);
+    concurrency_write_state($statePath, $state);
 
-        match ($scenario) {
-            'C01' => (static function () use ($db, $gallery, $uid, $state, $writeState, $statePath): void {
-                $db->update_query('myshowcase_config', ['folders_max_per_user' => 1], "showcase_id='{$gallery}'");
-                $db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')");
-                $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}' AND user_id='{$uid}'");
-                $writeState($statePath, $state);
+    match ($scenario) {
+        'C01' => (static function () use ($db, $gallery, $uid): void {
+            $db->update_query('myshowcase_config', ['folders_max_per_user' => 1], "showcase_id='{$gallery}'");
+            $db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')");
+            $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}' AND user_id='{$uid}'");
+        })(),
+        'C02' => (static function () use ($db, $gallery, $mg, $uid, $insertEntry, &$state): void {
+            $db->update_query('myshowcase_config', ['folders_multiple_membership' => 0], "showcase_id='{$gallery}'");
+            $state['folder_a'] = (int)$mg->createFolder($uid, 'Conc A');
+            $state['folder_b'] = (int)$mg->createFolder($uid, 'Conc B');
+            $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'conc-entry');
+        })(),
+        'C03' => (static function () use ($mg, $uid, $gallery, $insertEntry, &$state): void {
+            $state['folder_id'] = (int)$mg->createFolder($uid, 'Dup target');
+            $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'dup-entry');
+        })(),
+        'C04' => (static function () use ($db, $gallery, $uid): void {
+            $db->update_query('myshowcase_config', ['folders_max_per_user' => 0], "showcase_id='{$gallery}'");
+            $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}' AND user_id='{$uid}'");
+        })(),
+        'C05' => (static function () use ($mg, $uid, $gallery, $insertEntry, &$state): void {
+            $state['folder_id'] = (int)$mg->createFolder($uid, 'Race folder');
+            $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'race-entry');
+        })(),
+            'C06' => (static function () use ($mg, $uid, $gallery, $blog, $insertEntry, &$state): void {
+                $state['folder_id'] = (int)$mg->createFolder($uid, 'Entry race');
+                $shared = 42_001;
+                $state['entry_id'] = $insertEntry($gallery, $uid, 0, substr(md5('c6-g'), 0, 10), true);
+                $state['blog_entry_id'] = $insertEntry($blog, $uid, $shared, substr(md5('c6-b'), 0, 10), false);
             })(),
-            'C02' => (static function () use ($db, $gallery, $mg, $uid, $insertEntry, $state, $writeState, $statePath): void {
-                $db->update_query('myshowcase_config', ['folders_multiple_membership' => 0], "showcase_id='{$gallery}'");
-                $f1 = (int)$mg->createFolder($uid, 'Conc A');
-                $f2 = (int)$mg->createFolder($uid, 'Conc B');
-                $entry = $insertEntry($gallery, $uid, 0, 'conc-entry');
-                $state['folder_a'] = $f1;
-                $state['folder_b'] = $f2;
-                $state['entry_id'] = $entry;
-                $writeState($statePath, $state);
-            })(),
-            'C03' => (static function () use ($mg, $uid, $gallery, $insertEntry, $state, $writeState, $statePath): void {
-                $folder = (int)$mg->createFolder($uid, 'Dup target');
-                $entry = $insertEntry($gallery, $uid, 0, 'dup-entry');
-                $state['folder_id'] = $folder;
-                $state['entry_id'] = $entry;
-                $writeState($statePath, $state);
-            })(),
-            'C04' => (static function () use ($db, $gallery, $uid, $state, $writeState, $statePath): void {
-                $db->update_query('myshowcase_config', ['folders_max_per_user' => 0], "showcase_id='{$gallery}'");
-                $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}' AND user_id='{$uid}'");
-                $writeState($statePath, $state);
-            })(),
-            'C05' => (static function () use ($mg, $uid, $gallery, $insertEntry, $state, $writeState, $statePath): void {
-                $folder = (int)$mg->createFolder($uid, 'Race folder');
-                $entry = $insertEntry($gallery, $uid, 0, 'race-entry');
-                $state['folder_id'] = $folder;
-                $state['entry_id'] = $entry;
-                $writeState($statePath, $state);
-            })(),
-            'C06' => (static function () use ($mg, $uid, $gallery, $insertEntry, $state, $writeState, $statePath): void {
-                $folder = (int)$mg->createFolder($uid, 'Entry race');
-                $entry = $insertEntry($gallery, $uid, 0, 'del-entry');
-                $mg->addEntryToFolder($folder, $entry);
-                $state['folder_id'] = $folder;
-                $state['entry_id'] = $entry;
-                $writeState($statePath, $state);
-            })(),
-            'C07' => (static function () use ($db, $gallery, $uid, $state, $writeState, $statePath): void {
-                $db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')");
-                $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}'");
-                $writeState($statePath, $state);
-            })(),
-            'C08' => (static function () use ($mg, $uid, $state, $writeState, $statePath): void {
-                $state['folder_id'] = (int)$mg->createFolder($uid, 'Before delete user');
-                $writeState($statePath, $state);
-            })(),
-            'C09' => (static function () use ($mg, $uid, $gallery, $insertEntry, $state, $writeState, $statePath): void {
-                $folder = (int)$mg->createFolder($uid, 'Acct race');
-                $state['folder_id'] = $folder;
-                $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'acct-entry');
-                $writeState($statePath, $state);
-            })(),
-            'C10' => (static function () use ($mg, $uid, $gallery, $state, $writeState, $statePath): void {
-                $state['folder_a'] = (int)$mg->createFolder($uid, 'Rollback A');
-                $state['folder_b'] = (int)$mg->createFolder($uid, 'Rollback B');
-                $writeState($statePath, $state);
-            })(),
-            default => exit(2),
-        };
-    print(json_encode(['ok' => true, 'scenario' => $scenario], JSON_UNESCAPED_SLASHES) . "\n");
+        'C07' => (static function () use ($db, $gallery): void {
+            $db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')");
+            $db->delete_query('myshowcase_folders', "showcase_id='{$gallery}'");
+        })(),
+        'C08' => null,
+        'C09' => (static function () use ($mg, $uid, $gallery, $insertEntry, &$state): void {
+            $state['folder_id'] = (int)$mg->createFolder($uid, 'Acct race');
+            $state['entry_id'] = $insertEntry($gallery, $uid, 0, substr(md5('acct'), 0, 10));
+        })(),
+        'C10' => (static function () use ($mg, $uid, &$state): void {
+            $state['folder_a'] = (int)$mg->createFolder($uid, 'Rollback A');
+            $state['folder_b'] = (int)$mg->createFolder($uid, 'Rollback B');
+        })(),
+        default => exit(2),
+    };
+
+    concurrency_write_state($statePath, $state);
+    echo json_encode(['ok' => true, 'scenario' => $scenario], JSON_UNESCAPED_SLASHES) . "\n";
+    exit(0);
+}
+
+if ($command === 'concurrency-setup-b') {
+    $scenario = $argv[2] ?? '';
+    $statePath = $argv[3] ?? '';
+
+    if ($scenario !== 'C08') {
+        fwrite(STDERR, "unsupported setup-b scenario\n");
+        exit(2);
+    }
+
+    $state = concurrency_read_state($statePath);
+    $uid = $concurrencyMember(true);
+    $mg = $manager('gallery');
+    $state['uid'] = $uid;
+    $state['phase'] = 'b';
+    $state['folder_id'] = (int)$mg->createFolder($uid, 'Owned before delete');
+    concurrency_reset_worker_outcomes($statePath);
+    concurrency_write_state($statePath, $state);
+    echo json_encode(['ok' => true, 'scenario' => $scenario, 'phase' => 'b'], JSON_UNESCAPED_SLASHES) . "\n";
     exit(0);
 }
 
 if ($command === 'concurrency-run') {
-        $scenario = $argv[2] ?? '';
-        $worker = (int)($argv[3] ?? -1);
-        $statePath = $argv[4] ?? '';
-        $state = $readState($statePath);
-        $gallery = (int)($state['gallery'] ?? 0);
-        $uid = (int)($state['uid'] ?? 0);
-        $mg = $manager('gallery');
-        $outcome = ['worker' => $worker, 'scenario' => $scenario, 'ok' => false];
+    $scenario = $argv[2] ?? '';
+    $worker = (int)($argv[3] ?? -1);
+    $statePath = $argv[4] ?? '';
+    $state = concurrency_read_state($statePath);
+    $gallery = (int)($state['gallery'] ?? 0);
+    $blog = (int)($state['blog'] ?? 0);
+    $uid = (int)($state['uid'] ?? 0);
+    $mg = $manager('gallery');
 
+    if ($scenario === '' || $worker < 0 || $state === []) {
+        fwrite(STDERR, "invalid concurrency-run arguments\n");
+        exit(2);
+    }
+
+    $outcome = ['worker' => $worker, 'scenario' => $scenario, 'phase' => (string)($state['phase'] ?? 'a'), 'ok' => false, 'error' => ''];
+
+    try {
         match ($scenario) {
             'C01' => $outcome['ok'] = (int)$mg->createFolder($uid, 'Race ' . $worker) > 0,
             'C02' => $outcome['ok'] = $mg->addEntryToFolder(
@@ -144,20 +162,20 @@ if ($command === 'concurrency-run') {
             'C03' => $outcome['ok'] = $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']),
             'C04' => $outcome['ok'] = (int)$mg->createFolder($uid, 'Append ' . $worker) > 0,
             'C05' => $outcome = $worker === 0
-                ? ['worker' => 0, 'scenario' => $scenario, 'ok' => $mg->deleteFolder((int)$state['folder_id'], $uid)]
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id'])],
+                ? ['worker' => 0, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->deleteFolder((int)$state['folder_id'], $uid), 'error' => '']
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'error' => ''],
             'C06' => $outcome = $worker === 0
-                ? (static function () use ($gallery, $state): array {
-                    (new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry((int)$state['entry_id']);
+                ? (static function () use ($gallery, $state, $outcome): array {
+                    $deleted = (new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry((int)$state['entry_id']);
 
-                    return ['worker' => 0, 'scenario' => 'C06', 'ok' => true];
+                    return ['worker' => 0, 'scenario' => 'C06', 'phase' => $outcome['phase'], 'ok' => $deleted !== false, 'error' => ''];
                 })()
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id'])],
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'error' => ''],
             'C07' => $outcome = $worker === 0
-                ? ['worker' => 0, 'scenario' => $scenario, 'ok' => showcaseDelete($gallery)]
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => (int)$mg->createFolder($uid, 'Late folder') > 0],
+                ? ['worker' => 0, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => showcaseDelete($gallery), 'error' => '']
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => (int)$mg->createFolder($uid, 'Late folder') > 0, 'error' => ''],
             'C08' => $outcome = $worker === 0
-                ? (static function () use ($state): array {
+                ? (static function () use ($outcome): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     $user = get_user_by_username('conc_member');
                     $handler = new UserDataHandler('delete');
@@ -165,12 +183,14 @@ if ($command === 'concurrency-run') {
                     return [
                         'worker' => 0,
                         'scenario' => 'C08',
+                        'phase' => $outcome['phase'],
                         'ok' => (bool)$handler->delete_user([(int)$user['uid']], 1),
+                        'error' => '',
                     ];
                 })()
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => (int)$mg->createFolder($uid, 'Race create') > 0],
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => (int)$mg->createFolder($uid, 'Race create') > 0, 'error' => ''],
             'C09' => $outcome = $worker === 0
-                ? (static function () use ($state, $uid, $mg): array {
+                ? (static function () use ($outcome): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     $user = get_user_by_username('conc_member');
                     $handler = new UserDataHandler('delete');
@@ -178,92 +198,224 @@ if ($command === 'concurrency-run') {
                     return [
                         'worker' => 0,
                         'scenario' => 'C09',
+                        'phase' => $outcome['phase'],
                         'ok' => (bool)$handler->delete_user([(int)$user['uid']], 1),
+                        'error' => '',
                     ];
                 })()
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id'])],
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'error' => ''],
             'C10' => $outcome = $worker === 0
-                ? ['worker' => 0, 'scenario' => $scenario, 'ok' => !$mg->reorderFolders([(int)$state['folder_a'], 999999], $uid)]
-                : ['worker' => 1, 'scenario' => $scenario, 'ok' => $mg->updateFolderMetadata(
+                ? ['worker' => 0, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => !$mg->reorderFolders([(int)$state['folder_a'], 999999], $uid), 'error' => '']
+                : ['worker' => 1, 'scenario' => $scenario, 'phase' => $outcome['phase'], 'ok' => $mg->updateFolderMetadata(
                     (int)$state['folder_a'],
                     $uid,
-                    'Rollback A',
-                    'ok',
+                    'Committed name',
+                    'after rollback',
                     FolderVisibilities::Public
-                )],
+                ), 'error' => ''],
             default => exit(2),
         };
+    } catch (Throwable $exception) {
+        $outcome['ok'] = false;
+        $outcome['error'] = $exception->getMessage();
+        $emitOutcome($outcome, $statePath, $worker);
+        exit(1);
+    }
 
-        $appendOutcome($statePath, $outcome);
-    print(json_encode($outcome, JSON_UNESCAPED_SLASHES) . "\n");
+    $emitOutcome($outcome, $statePath, $worker);
     exit(0);
 }
 
 if ($command === 'concurrency-verify') {
-        $scenario = $argv[2] ?? '';
-        $statePath = $argv[3] ?? '';
-        $state = $readState($statePath);
-        $gallery = (int)($state['gallery'] ?? 0);
-        $uid = (int)($state['uid'] ?? 0);
-        $ok = false;
+    $scenario = $argv[2] ?? '';
+    $statePath = $argv[3] ?? '';
+    $state = concurrency_read_state($statePath);
+    $gallery = (int)($state['gallery'] ?? 0);
+    $blog = (int)($state['blog'] ?? 0);
+    $uid = (int)($state['uid'] ?? 0);
+    $mg = $manager('gallery');
 
-        match ($scenario) {
-            'C01' => $ok = (int)$db->fetch_field(
+    $outcomes = concurrency_read_worker_outcomes($statePath);
+
+    if ($outcomes === null) {
+        echo json_encode(['scenario' => $scenario, 'ok' => false, 'reason' => 'missing worker outcomes'], JSON_UNESCAPED_SLASHES) . "\n";
+        exit(1);
+    }
+
+    [$w0, $w1] = $outcomes;
+    $checks = [];
+    $ok = true;
+
+    $fail = static function (string $name, bool $condition) use (&$checks, &$ok): void {
+        $checks[] = ['check' => $name, 'pass' => $condition];
+        $ok = $ok && $condition;
+    };
+
+    $fail('worker0 structured output', isset($w0['worker'], $w0['scenario'], $w0['ok']));
+    $fail('worker1 structured output', isset($w1['worker'], $w1['scenario'], $w1['ok']));
+    $fail('worker subprocess errors empty', ($w0['error'] ?? '') === '' && ($w1['error'] ?? '') === '');
+
+    match ($scenario) {
+        'C01' => (static function () use ($db, $gallery, $uid, $w0, $w1, $fail): void {
+            $success = (int)$w0['ok'] + (int)$w1['ok'];
+            $fail('exactly one successful create', $success === 1);
+            $fail('exactly one refusal', $success === 1);
+            $final = (int)$db->fetch_field(
                 $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}' AND user_id='{$uid}'"),
                 'c'
-            ) <= 1,
-            'C02' => $ok = (int)$db->fetch_field(
+            );
+            $fail('exactly one final folder', $final === 1);
+        })(),
+        'C02' => (static function () use ($db, $state, $w0, $w1, $fail): void {
+            $success = (int)$w0['ok'] + (int)$w1['ok'];
+            $fail('exactly one successful membership', $success === 1);
+            $final = (int)$db->fetch_field(
                 $db->simple_select(
                     'myshowcase_folder_entries',
                     'COUNT(folder_entry_id) AS c',
                     "entry_id='{$state['entry_id']}' AND folder_id IN ('{$state['folder_a']}','{$state['folder_b']}')"
                 ),
                 'c'
-            ) === 1,
-            'C03' => $ok = (int)$db->fetch_field(
+            );
+            $fail('one final membership', $final === 1);
+        })(),
+        'C03' => (static function () use ($db, $state, $w0, $w1, $fail): void {
+            $success = (int)$w0['ok'] + (int)$w1['ok'];
+            $fail('exactly one successful insert', $success === 1);
+            $final = (int)$db->fetch_field(
                 $db->simple_select(
                     'myshowcase_folder_entries',
                     'COUNT(folder_entry_id) AS c',
                     "folder_id='{$state['folder_id']}' AND entry_id='{$state['entry_id']}'"
                 ),
                 'c'
-            ) === 1,
-            'C04' => $ok = (int)$db->fetch_field(
-                $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}' AND user_id='{$uid}' AND name LIKE 'Append %'"),
-                'c'
-            ) === 2,
-            'C05' => $ok = (int)$db->fetch_field(
-                $db->simple_select(
-                    'myshowcase_folder_entries',
-                    'COUNT(folder_entry_id) AS c',
-                    "folder_id='{$state['folder_id']}'"
-                ),
-                'c'
-            ) === 0,
-            'C06' => $ok = (int)$db->fetch_field(
-                $db->simple_select(
-                    'myshowcase_folder_entries',
-                    'COUNT(folder_entry_id) AS c',
-                    "entry_id='{$state['entry_id']}'"
-                ),
-                'c'
-            ) === 0,
-            'C07' => $ok = !$db->table_exists("myshowcase_folders")
-                || (int)$db->fetch_field(
-                    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}'"),
-                    'c'
-                ) === 0,
-            'C08', 'C09' => $ok = (int)$db->fetch_field(
-                $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$uid}'"),
-                'c'
-            ) === 0,
-            'C10' => $ok = (int)$db->fetch_field(
-                $db->simple_select('myshowcase_folders', 'display_order', "folder_id='{$state['folder_a']}'"),
-                'display_order'
-            ) < 2,
-            default => exit(2),
-        };
+            );
+            $fail('one final membership pair', $final === 1);
+        })(),
+        'C04' => (static function () use ($db, $gallery, $uid, $w0, $w1, $fail, $mg): void {
+            $fail('worker0 append succeeded', (bool)$w0['ok']);
+            $fail('worker1 append succeeded', (bool)$w1['ok']);
+            $orders = [];
+            $query = $db->simple_select(
+                'myshowcase_folders',
+                'folder_id, display_order, name',
+                "showcase_id='{$gallery}' AND user_id='{$uid}' AND name LIKE 'Append %'",
+                ['order_by' => 'display_order', 'order_dir' => 'ASC']
+            );
 
-    print(json_encode(['scenario' => $scenario, 'engine' => (string)$db->type, 'ok' => $ok], JSON_UNESCAPED_SLASHES) . "\n");
+            while ($row = $db->fetch_array($query)) {
+                $orders[] = (int)$row['display_order'];
+            }
+
+            $fail('two append folders', count($orders) === 2);
+            $fail('distinct display_order values', count($orders) === count(array_unique($orders)));
+        })(),
+        'C05' => (static function () use ($db, $state, $w0, $w1, $fail): void {
+            $fail('folder delete succeeded', (bool)$w0['ok']);
+            $folderGone = $db->fetch_field(
+                $db->simple_select('myshowcase_folders', 'folder_id', "folder_id='{$state['folder_id']}'"),
+                'folder_id'
+            );
+            $fail('folder row removed', empty($folderGone));
+            $memberships = (int)$db->fetch_field(
+                $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$state['folder_id']}'"),
+                'c'
+            );
+            $fail('no dangling memberships', $memberships === 0);
+        })(),
+        'C06' => (static function () use ($db, $gallery, $blog, $state, $w0, $w1, $fail): void {
+            $fail('entry delete reported success', (bool)$w0['ok']);
+            $entryGone = !$db->fetch_field(
+                $db->simple_select("myshowcase_data{$gallery}", 'entry_id', "entry_id='{$state['entry_id']}'"),
+                'entry_id'
+            );
+            $fail('gallery entry removed', $entryGone);
+            $blogEntry = (int)$db->fetch_field(
+                $db->simple_select("myshowcase_data{$blog}", 'COUNT(entry_id) AS c', "entry_id='{$state['entry_id']}'"),
+                'c'
+            );
+            $fail('blog entry with same id preserved', $blogEntry === 1);
+            $memberships = (int)$db->fetch_field(
+                $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "entry_id='{$state['entry_id']}'"),
+                'c'
+            );
+            $fail('no memberships for deleted entry', $memberships === 0);
+        })(),
+        'C07' => (static function () use ($db, $gallery, $w0, $w1, $fail): void {
+            $fail('showcase delete succeeded', (bool)$w0['ok']);
+            $config = $db->fetch_field($db->simple_select('myshowcase_config', 'showcase_id', "showcase_id='{$gallery}'"), 'showcase_id');
+            $fail('showcase config removed', empty($config));
+            $folders = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}'"), 'c');
+            $fail('no showcase folders remain', $folders === 0);
+            $fail('competing folder does not survive delete', !(bool)$w1['ok'] || $folders === 0);
+            $memberships = (int)$db->fetch_field(
+                $db->simple_select(
+                    'myshowcase_folder_entries',
+                    'COUNT(folder_entry_id) AS c',
+                    "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}')"
+                ),
+                'c'
+            );
+            $fail('no dangling memberships', $memberships === 0);
+            $fail('data table dropped', !showcaseDataTableExists($gallery));
+        })(),
+        'C08' => (static function () use ($db, $state, $w0, $w1, $fail): void {
+            $phaseA = $state['phase_a_workers'] ?? null;
+
+            if (is_array($phaseA) && isset($phaseA[0], $phaseA[1])) {
+                $fail('phase a delete succeeded', (bool)$phaseA[0]['ok']);
+                $phaseAOwned = (int)$db->fetch_field(
+                    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$state['uid']}'"),
+                    'c'
+                );
+                $fail('phase a competing create does not survive delete', !(bool)$phaseA[1]['ok'] || $phaseAOwned === 0);
+            }
+
+            $fail('account delete succeeded', (bool)$w0['ok']);
+            $conc = get_user_by_username('conc_member');
+            $fail('conc_member removed', $conc === false || empty($conc['uid']));
+            $owned = (int)$db->fetch_field(
+                $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$state['uid']}'"),
+                'c'
+            );
+            $fail('no folders for deleted user', $owned === 0);
+            $fail('phase b competing create does not survive delete', !(bool)$w1['ok'] || $owned === 0);
+        })(),
+        'C09' => (static function () use ($db, $state, $w0, $w1, $fail): void {
+            $fail('account delete succeeded', (bool)$w0['ok']);
+            $folders = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$state['uid']}'"), 'c');
+            $fail('owned folders removed', $folders === 0);
+            $memberships = (int)$db->fetch_field(
+                $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$state['folder_id']}' OR entry_id='{$state['entry_id']}'"),
+                'c'
+            );
+            $fail('no dangling memberships', $memberships === 0);
+            $fail('competing membership does not survive delete', !(bool)$w1['ok'] || $memberships === 0);
+        })(),
+        'C10' => (static function () use ($db, $gallery, $state, $uid, $w0, $w1, $fail, $mg): void {
+            $fail('rollback probe refused invalid reorder', (bool)$w0['ok']);
+            $fail('concurrent metadata update succeeded', (bool)$w1['ok']);
+            $name = (string)$db->fetch_field($db->simple_select('myshowcase_folders', 'name', "folder_id='{$state['folder_a']}'"), 'name');
+            $fail('folder_a metadata committed', $name === 'Committed name');
+            $query = $db->simple_select(
+                'myshowcase_folders',
+                'folder_id, display_order',
+                "showcase_id='{$gallery}' AND user_id='{$uid}' AND folder_id IN ('{$state['folder_a']}','{$state['folder_b']}')",
+                ['order_by' => 'display_order', 'order_dir' => 'ASC']
+            );
+            $orders = [];
+
+            while ($row = $db->fetch_array($query)) {
+                $orders[] = (int)$row['display_order'];
+            }
+
+            $fail('folder ordering intact', count($orders) === 2 && $orders[0] < $orders[1]);
+            $fail('subsequent mutation succeeds', $mg->updateFolderMetadata((int)$state['folder_b'], $uid, 'Rollback B final', 'ok2', FolderVisibilities::Public));
+        })(),
+        default => exit(2),
+    };
+
+    $payload = ['scenario' => $scenario, 'engine' => (string)$db->type, 'ok' => $ok, 'workers' => [$w0, $w1], 'checks' => $checks];
+    echo json_encode($payload, JSON_UNESCAPED_SLASHES) . "\n";
     exit($ok ? 0 : 1);
 }

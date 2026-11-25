@@ -15,7 +15,43 @@ define('NO_ONLINE', 1);
 $_SERVER['REMOTE_ADDR'] ??= '127.0.0.1';
 $_SERVER['QUERY_STRING'] ??= '';
 
+$command = $argv[1] ?? '';
+
+if ($command === 'concurrency-run') {
+    require __DIR__ . '/concurrency_sync.inc.php';
+    $scenario = $argv[2] ?? '';
+    $worker = (int)($argv[3] ?? -1);
+    $statePath = $argv[4] ?? '';
+
+    if ($scenario === '' || $worker < 0 || $statePath === '') {
+        fwrite(STDERR, "invalid concurrency-run argv\n");
+        exit(2);
+    }
+
+    concurrency_operation_barrier($statePath, $worker);
+}
+
+$concInitLock = null;
+
+if ($command !== 'concurrency-run' && str_starts_with($command, 'concurrency-')) {
+    $lockPath = sys_get_temp_dir() . '/myshowcase-conc-init-' . md5(getcwd()) . '.lock';
+    $concInitLock = fopen($lockPath, 'c+');
+
+    if ($concInitLock !== false) {
+        flock($concInitLock, LOCK_EX);
+    }
+}
+
 require './inc/init.php';
+
+if ($concInitLock !== false && $concInitLock !== null) {
+    flock($concInitLock, LOCK_UN);
+    fclose($concInitLock);
+}
+
+if (isset($db) && str_contains(strtolower((string)$db->type), 'sqlite')) {
+    $db->write_query('PRAGMA busy_timeout=60000');
+}
 
 use MyShowcase\Enum\FolderVisibilities;
 use MyShowcase\Repository\PermissionsRepository;
@@ -30,7 +66,6 @@ use const MyShowcase\Plugin\Core\TABLES_DATA;
 
 global $db, $cache;
 
-$command = $argv[1] ?? '';
 $passes = 0;
 $failures = [];
 
@@ -273,11 +308,9 @@ switch ($command) {
         exit($failures === [] ? 0 : 1);
 
     case 'concurrency-setup':
+    case 'concurrency-setup-b':
     case 'concurrency-run':
     case 'concurrency-verify':
-        if (str_contains(strtolower((string)$db->type), 'sqlite')) {
-            $db->write_query('PRAGMA busy_timeout=60000');
-        }
         require __DIR__ . '/concurrency_handlers.php';
         break;
 

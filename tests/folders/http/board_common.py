@@ -6,11 +6,14 @@ import subprocess
 
 
 def php_binary() -> str:
-    """PHP 8.2 from regression PATH shim, PHP_BIN, or PATH after HERD php82."""
+    """Regression-selected PHP: PHP_BIN, PATH php, then common local 8.2."""
+    chosen = os.environ.get('PHP_BIN') or shutil.which('php')
+    if chosen:
+        return chosen
     herd = os.path.join(os.path.expanduser('~'), 'Library', 'Application Support', 'Herd', 'bin', 'php82')
     if os.path.isfile(herd):
         return herd
-    return os.environ.get('PHP_BIN') or shutil.which('php') or 'php'
+    return 'php'
 
 
 def php_cmd(*args: str) -> list[str]:

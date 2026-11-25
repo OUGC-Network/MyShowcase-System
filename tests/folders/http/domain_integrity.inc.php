@@ -5,8 +5,25 @@ declare(strict_types=1);
 use MyShowcase\Enum\FolderVisibilities;
 
 $reportPath = dirname(__DIR__, 2) . '/features/http/integrity_report.php';
-$clean = json_decode((string)shell_exec('php ' . escapeshellarg($reportPath) . ' 2>/dev/null'), true) ?: [];
-$cleanOrphans = array_sum(array_column($clean['orphans'] ?? [], 'count'));
+$php = getenv('PHP_BINARY') ?: (getenv('PHP_BIN') ?: 'php');
+$proc = proc_open(
+    [$php, $reportPath],
+    [1 => ['pipe', 'w'], 2 => ['pipe', 'w']],
+    $pipes,
+    getcwd() ?: '.'
+);
+$stdout = $proc && is_resource($pipes[1]) ? (string)stream_get_contents($pipes[1]) : '';
+$stderr = $proc && is_resource($pipes[2]) ? (string)stream_get_contents($pipes[2]) : '';
+if (is_resource($pipes[1] ?? null)) {
+    fclose($pipes[1]);
+}
+if (is_resource($pipes[2] ?? null)) {
+    fclose($pipes[2]);
+}
+$exit = is_resource($proc) ? proc_close($proc) : 1;
+$clean = json_decode($stdout, true);
+$check($exit === 0 && is_array($clean) && isset($clean['orphans']), 'integrity report executed');
+$cleanOrphans = is_array($clean) ? array_sum(array_column($clean['orphans'] ?? [], 'count')) : -1;
 $check($cleanOrphans === 0, 'integrity report clean before corruption fixtures');
 
 $badShowcase = 9_999_999;
