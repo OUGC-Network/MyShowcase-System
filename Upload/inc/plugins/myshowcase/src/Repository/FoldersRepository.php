@@ -73,6 +73,22 @@ class FoldersRepository
             throw new RuntimeException('Folder transaction acquisition failed: ' . $exception->getMessage(), 0, $exception);
         }
 
+        $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+        $acquisitionConfirmed = $state === FolderConnectionTransactionCoordinator::STATE_ACTIVE;
+
+        if (
+            !$acquisitionConfirmed
+            && $engine === SchemaManager::ENGINE_SQLITE
+            && $state === FolderConnectionTransactionCoordinator::STATE_IDLE
+        ) {
+            // SQLite via dbpdoEngine may report idle until the first statement after BEGIN IMMEDIATE.
+            $acquisitionConfirmed = true;
+        }
+
+        if (!$acquisitionConfirmed) {
+            throw new RuntimeException('Folder transaction acquisition failed: connection did not enter an active folder transaction.');
+        }
+
         $this->owns_transaction = true;
         FolderConnectionTransactionCoordinator::registerOwner($this->database, $this);
     }
@@ -92,9 +108,7 @@ class FoldersRepository
 
         FolderConnectionTransactionCoordinator::assertOwner($this->database, $this);
 
-        $this->database->write_query('COMMIT');
-        $this->owns_transaction = false;
-        FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+        $this->releaseTransaction('COMMIT');
     }
 
     public function rollback(): void
@@ -112,7 +126,36 @@ class FoldersRepository
 
         FolderConnectionTransactionCoordinator::assertOwner($this->database, $this);
 
-        $this->database->write_query('ROLLBACK');
+        $this->releaseTransaction('ROLLBACK');
+    }
+
+    private function releaseTransaction(string $sql): void
+    {
+        $statement = $this->database->write_query($sql);
+
+        if ($statement === false) {
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+            $this->owns_transaction = false;
+
+            throw new RuntimeException("Folder transaction {$sql} failed.");
+        }
+
+        $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+        if ($state === FolderConnectionTransactionCoordinator::STATE_ACTIVE) {
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+            $this->owns_transaction = false;
+
+            throw new RuntimeException("Folder transaction {$sql} left an active database transaction.");
+        }
+
+        if ($state === FolderConnectionTransactionCoordinator::STATE_UNKNOWN) {
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+            $this->owns_transaction = false;
+
+            throw new RuntimeException("Folder transaction {$sql} left an indeterminate connection state.");
+        }
+
         $this->owns_transaction = false;
         FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
     }
@@ -349,10 +392,19 @@ class FoldersRepository
             }
         }
 
-        return (int)$this->database->insert_query(
+        $folder_id = (int)$this->database->insert_query(
             self::TABLE,
             omitEmptyAutoIncrement($insert, TABLES_DATA[self::TABLE])
         );
+
+        if (
+            defined('MYSHOWCASE_FOLDER_HTTP_FIXTURE')
+            && getenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE') === '1'
+        ) {
+            throw new RuntimeException('Harness simulated post-write failure.');
+        }
+
+        return $folder_id;
     }
 
     public function updateFolder(int $folder_id, array $data): void

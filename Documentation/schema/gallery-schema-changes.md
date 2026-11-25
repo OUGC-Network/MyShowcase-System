@@ -448,14 +448,21 @@ the same user only when `folders_multiple_membership` allows it.
 
 Batch 1 domain mutations run inside a single outer SQL transaction per call. An internal
 `FolderConnectionTransactionCoordinator` (not public API) binds ownership to the physical PDO connection MyBB uses for
-writes (`write_link` on MySQL/PostgreSQL PDO drivers, inner `db` on SQLite), not to a single `FoldersRepository` instance.
-At most one folder-owned transaction may be active per connection; only the acquiring repository may `COMMIT` or
-`ROLLBACK`. Nested `begin()` on the same repository is refused. A second repository on the same connection is refused before
-any conflicting `START TRANSACTION` / `BEGIN`. Externally opened transactions (raw SQL or other services) are detected via
-`PDO::inTransaction()` on that connection where supported; folder mutations then fail with a controlled technical error
-without committing or rolling back external work. Unknown transaction state is not treated as idle. This is connection
-ownership only; cross-connection/process ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row
-locks, and user-row locks as before. `FoldersManager` propagates acquisition failures as exceptions on the protected paths.
+writes (`write_link` on MySQL/PostgreSQL PDO drivers, the inner PDO behind SQLite's `dbpdoEngine` wrapper), not to a
+single `FoldersRepository` instance. The registry stores the acquiring repository object identity (not recycled
+`spl_object_id` values). At most one folder-owned transaction may be active per connection; only that repository may
+`COMMIT` or `ROLLBACK`. Nested `begin()` on the same repository is refused. A second repository on the same connection is
+refused before any conflicting `START TRANSACTION` / `BEGIN`. Externally opened transactions are detected with
+`PDO::inTransaction()` when a write PDO is available; otherwise the state is **indeterminate** and acquisition fails
+closed. Legacy `DB_MySQLi` / `DB_PgSQL` handles without an observable PDO write surface are treated as indeterminate, not
+idle. `COMMIT` / `ROLLBACK` clear ownership only after the driver reports a non-active transaction; failed or ambiguous
+release marks the connection unusable for further folder mutations. This is connection ownership only; cross-connection
+ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row locks, and user-row locks.
+`FoldersManager` propagates acquisition failures as exceptions and rolls back on errors after a write. On SQLite
+(`dbpdoEngine`), `PDO::inTransaction()` may read idle immediately after `BEGIN IMMEDIATE` even while the connection is
+folder-serialized; acquisition confirmation therefore allows idle only after a successful `BEGIN IMMEDIATE` when no
+folder owner is registered. Externally opened SQLite transactions are refused when `PDO::inTransaction()` is true, or when
+a second acquisition attempt conflicts with staged uncommitted work on the same connection.
 The showcase configuration row is locked with a no-op `UPDATE` on every engine (SQLite `BEGIN IMMEDIATE`, MySQL InnoDB
 row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder or membership reorders are not left
 applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`, `deleteForShowcaseWithLock`,
