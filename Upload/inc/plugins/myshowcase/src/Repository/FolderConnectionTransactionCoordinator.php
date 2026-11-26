@@ -160,14 +160,6 @@ final class FolderConnectionTransactionCoordinator
     }
 
     /**
-     * @internal Folder regression harness only.
-     */
-    public static function harnessSimulateIndeterminateState(object $database): void
-    {
-        self::markConnectionUnusable($database);
-    }
-
-    /**
      * @param DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database
      */
     private static function resolveWritePdo(object $database): ?PDO

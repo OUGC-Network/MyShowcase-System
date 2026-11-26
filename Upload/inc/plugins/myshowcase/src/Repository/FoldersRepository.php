@@ -63,29 +63,26 @@ class FoldersRepository
 
         $engine = SchemaManager::engine();
 
+        $started = false;
+
         try {
             if ($engine === SchemaManager::ENGINE_SQLITE) {
-                $this->database->write_query('BEGIN IMMEDIATE');
+                $started = $this->database->write_query('BEGIN IMMEDIATE') !== false;
             } else {
-                $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
+                $statement = $this->database->write_query(self::BEGIN[$engine] ?? self::BEGIN[SchemaManager::ENGINE_MYSQL]);
+                $started = $statement !== false;
             }
         } catch (\Throwable $exception) {
             throw new RuntimeException('Folder transaction acquisition failed: ' . $exception->getMessage(), 0, $exception);
         }
 
-        $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
-        $acquisitionConfirmed = $state === FolderConnectionTransactionCoordinator::STATE_ACTIVE;
-
-        if (
-            !$acquisitionConfirmed
-            && $engine === SchemaManager::ENGINE_SQLITE
-            && $state === FolderConnectionTransactionCoordinator::STATE_IDLE
-        ) {
-            // SQLite via dbpdoEngine may report idle until the first statement after BEGIN IMMEDIATE.
-            $acquisitionConfirmed = true;
+        if (!$started) {
+            throw new RuntimeException('Folder transaction acquisition failed: driver rejected transaction start.');
         }
 
-        if (!$acquisitionConfirmed) {
+        if ($engine !== SchemaManager::ENGINE_SQLITE
+            && FolderConnectionTransactionCoordinator::connectionTransactionState($this->database)
+                !== FolderConnectionTransactionCoordinator::STATE_ACTIVE) {
             throw new RuntimeException('Folder transaction acquisition failed: connection did not enter an active folder transaction.');
         }
 
@@ -132,17 +129,27 @@ class FoldersRepository
     private function releaseTransaction(string $sql): void
     {
         $statement = $this->database->write_query($sql);
+        $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
 
         if ($statement === false) {
+            if (
+                $state === FolderConnectionTransactionCoordinator::STATE_ACTIVE
+                && FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)
+            ) {
+                throw new RuntimeException("Folder transaction {$sql} failed; folder-owned transaction remains active.");
+            }
+
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
             $this->owns_transaction = false;
 
             throw new RuntimeException("Folder transaction {$sql} failed.");
         }
 
-        $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
-
         if ($state === FolderConnectionTransactionCoordinator::STATE_ACTIVE) {
+            if (FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)) {
+                throw new RuntimeException("Folder transaction {$sql} left an active folder-owned transaction.");
+            }
+
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
             $this->owns_transaction = false;
 
@@ -392,19 +399,10 @@ class FoldersRepository
             }
         }
 
-        $folder_id = (int)$this->database->insert_query(
+        return (int)$this->database->insert_query(
             self::TABLE,
             omitEmptyAutoIncrement($insert, TABLES_DATA[self::TABLE])
         );
-
-        if (
-            defined('MYSHOWCASE_FOLDER_HTTP_FIXTURE')
-            && getenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE') === '1'
-        ) {
-            throw new RuntimeException('Harness simulated post-write failure.');
-        }
-
-        return $folder_id;
     }
 
     public function updateFolder(int $folder_id, array $data): void

@@ -458,11 +458,19 @@ closed. Legacy `DB_MySQLi` / `DB_PgSQL` handles without an observable PDO write 
 idle. `COMMIT` / `ROLLBACK` clear ownership only after the driver reports a non-active transaction; failed or ambiguous
 release marks the connection unusable for further folder mutations. This is connection ownership only; cross-connection
 ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row locks, and user-row locks.
-`FoldersManager` propagates acquisition failures as exceptions and rolls back on errors after a write. On SQLite
-(`dbpdoEngine`), `PDO::inTransaction()` may read idle immediately after `BEGIN IMMEDIATE` even while the connection is
-folder-serialized; acquisition confirmation therefore allows idle only after a successful `BEGIN IMMEDIATE` when no
-folder owner is registered. Externally opened SQLite transactions are refused when `PDO::inTransaction()` is true, or when
-a second acquisition attempt conflicts with staged uncommitted work on the same connection.
+`FoldersManager` propagates acquisition failures as exceptions and rolls back on errors after a write. Supported MyBB
+configurations include `DB_SQLite`, `MysqlPdoDbDriver`, `PostgresPdoDbDriver`, `DB_MySQLi`, and `DB_PgSQL`
+(`inc/init.php` engine match). Transaction observation uses the write `PDO` when present (`write_link`, or the inner
+PDO behind SQLite's `dbpdoEngine` wrapper). Non-PDO handles are **indeterminate** and fail closed.
+
+On SQLite, successful `BEGIN IMMEDIATE` acceptance is verified when the driver does not reject the start statement.
+MySQL and PostgreSQL folder acquisition additionally requires `PDO::inTransaction()` after the start statement.
+Conflicting external transactions are refused when `PDO::inTransaction()` is true before acquisition, or when SQLite
+rejects a second `BEGIN IMMEDIATE` on the same connection. `COMMIT`/`ROLLBACK` release ownership only after an idle
+post-state is confirmed; a failed release while the folder still owns an active transaction preserves ownership for
+rollback. Unrecoverable or indeterminate release marks the connection unusable for further folder mutations.
+No production test hooks are used; R11 automatic rollback exercises `createFolder()` refusal after the real
+showcase-configuration lock write inside `withShowcaseLock()`.
 The showcase configuration row is locked with a no-op `UPDATE` on every engine (SQLite `BEGIN IMMEDIATE`, MySQL InnoDB
 row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder or membership reorders are not left
 applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`, `deleteForShowcaseWithLock`,
