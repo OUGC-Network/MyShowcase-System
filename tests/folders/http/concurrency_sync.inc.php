@@ -227,6 +227,109 @@ function concurrency_assert_sqlite_worker_ready(object $db, string $boardCwd): v
     }
 }
 
+/** @param array<string, mixed> $base @param array<string, mixed> $patch */
+function concurrency_patch_outcome(array $base, array $patch): array
+{
+    return array_replace($base, $patch);
+}
+
+/** @return array<string, mixed> */
+function concurrency_driver_metadata(object $db): array
+{
+  return [
+    'driver_type' => (string)($db->type ?? ''),
+    'driver_class' => $db::class,
+  ];
+}
+
+/** @param array<string, mixed> $outcome */
+function concurrency_attach_exception(array &$outcome, Throwable $exception, object $db): void
+{
+    $outcome['ok'] = false;
+    $outcome['error'] = $exception->getMessage();
+    $outcome['error_class'] = $exception::class;
+    $outcome['sqlstate'] = method_exists($exception, 'getCode') ? (string)$exception->getCode() : '';
+    $outcome['driver'] = concurrency_driver_metadata($db);
+    $outcome['stage'] = $outcome['stage'] ?? 'operation';
+
+    if (str_contains(strtolower((string)($db->type ?? '')), 'sqlite') && isset($db->db)) {
+        $pdo = $db->db instanceof PDO ? $db->db : null;
+
+        if ($pdo instanceof PDO) {
+            $info = $pdo->errorInfo();
+            $outcome['sqlite'] = array_merge($outcome['sqlite'] ?? [], [
+                'pdo_error_code' => (string)($info[1] ?? ''),
+                'pdo_error_message' => (string)($info[2] ?? ''),
+            ]);
+        }
+    }
+}
+
+/**
+ * Optional controlled race ordering for account-delete scenarios (test-only).
+ *
+ * @param 'concurrent'|'delete_first'|'folder_first' $order
+ */
+function concurrency_account_race_wait(string $statePath, int $worker, string $order): void
+{
+    if ($order === '' || $order === 'concurrent') {
+        return;
+    }
+
+    $mustWait = ($order === 'delete_first' && $worker === 1) || ($order === 'folder_first' && $worker === 0);
+
+    if (!$mustWait) {
+        return;
+    }
+
+    $dir = concurrency_state_dir($statePath);
+    $gate = $dir . '/account-race-gate.json';
+    $deadline = time() + 60;
+    $flag = $order === 'delete_first' ? 'delete_done' : 'folder_done';
+
+    while (time() <= $deadline) {
+        $data = is_file($gate) ? json_decode((string)file_get_contents($gate), true) : [];
+
+        if (is_array($data) && !empty($data[$flag])) {
+            return;
+        }
+
+        usleep(10_000);
+    }
+
+    throw new RuntimeException("Account race wait timed out (order={$order}, worker={$worker}).");
+}
+
+/** @param array<string, mixed> $data */
+function concurrency_account_race_mark(string $statePath, int $worker, string $mark): void
+{
+    $dir = concurrency_state_dir($statePath);
+    $gate = $dir . '/account-race-gate.json';
+    $handle = fopen($gate, 'c+');
+
+    if ($handle === false || !flock($handle, LOCK_EX)) {
+        return;
+    }
+
+    $raw = stream_get_contents($handle);
+    $data = is_string($raw) && $raw !== '' ? (json_decode($raw, true) ?: []) : [];
+
+    if ($mark === 'delete_done' && $worker === 0) {
+        $data['delete_done'] = true;
+    }
+
+    if ($mark === 'folder_done' && $worker === 1) {
+        $data['folder_done'] = true;
+    }
+
+    ftruncate($handle, 0);
+    rewind($handle);
+    fwrite($handle, json_encode($data, JSON_UNESCAPED_SLASHES));
+    fflush($handle);
+    flock($handle, LOCK_UN);
+    fclose($handle);
+}
+
 function concurrency_reset_worker_outcomes(string $statePath): void
 {
     $dir = concurrency_state_dir($statePath);
@@ -239,5 +342,11 @@ function concurrency_reset_worker_outcomes(string $statePath): void
 
     if (is_file($sync)) {
         unlink($sync);
+    }
+
+    $race = $dir . '/account-race-gate.json';
+
+    if (is_file($race)) {
+        unlink($race);
     }
 }

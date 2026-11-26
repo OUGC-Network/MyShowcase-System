@@ -21,6 +21,7 @@ $concBootstrap = in_array($command, [
     'concurrency-setup-b',
     'concurrency-run',
     'concurrency-verify',
+    'concurrency-set-race',
 ], true);
 
 if ($concBootstrap) {
@@ -354,6 +355,7 @@ switch ($command) {
     case 'concurrency-setup-b':
     case 'concurrency-run':
     case 'concurrency-verify':
+    case 'concurrency-set-race':
         require __DIR__ . '/concurrency_handlers.php';
         break;
 

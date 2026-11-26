@@ -166,11 +166,57 @@ if ($pgsqlHost === '127.0.0.1' && $pgsqlPort === '5433' && function_exists('pg_c
             'pgsql pg_transaction_status reports active inside transaction'
         );
         @pg_query($pg, 'ROLLBACK');
-        pg_close($pg);
+
+        @pg_query($pg, 'BEGIN');
+        $send = @pg_send_query($pg, 'SELECT pg_sleep(0.35)');
+        $check($send, 'pgsql async command dispatched');
+        $started = microtime(true);
+        $busyState = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
+        $elapsedMs = (microtime(true) - $started) * 1000;
         $check(
-            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) !== FolderConnectionTransactionCoordinator::STATE_IDLE,
-            'pgsql closed connection does not classify as idle'
+            $busyState === FolderConnectionTransactionCoordinator::STATE_UNKNOWN,
+            'pgsql busy async connection classified indeterminate'
         );
+        $check($elapsedMs < 250, 'pgsql busy connection inspection bounded');
+        $refusedWhileBusy = false;
+
+        try {
+            FolderConnectionTransactionCoordinator::assertCanAcquire($wrap, $repository);
+        } catch (RuntimeException) {
+            $refusedWhileBusy = true;
+        }
+
+        $check($refusedWhileBusy, 'pgsql folder acquisition refused while connection busy');
+        $deadline = microtime(true) + 2.0;
+
+        while (@pg_connection_busy($pg) && microtime(true) < $deadline) {
+            usleep(5_000);
+        }
+
+        $asyncResult = @pg_get_result($pg);
+
+        if ($asyncResult !== false) {
+            @pg_result_status($asyncResult);
+        }
+
+        $check($asyncResult !== false, 'pgsql async query result available to caller after inspection');
+        @pg_query($pg, 'ROLLBACK');
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_IDLE,
+            'pgsql connection idle after async command consumed'
+        );
+
+        @pg_close($pg);
+
+        try {
+            $closedState = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
+            $check(
+                $closedState !== FolderConnectionTransactionCoordinator::STATE_IDLE,
+                'pgsql closed connection does not classify as idle'
+            );
+        } catch (\Throwable) {
+            $check(true, 'pgsql closed connection does not classify as idle');
+        }
     } else {
         $failures[] = 'pgsql scratch endpoint connect failed';
         echo "FAIL pgsql scratch endpoint connect failed\n";

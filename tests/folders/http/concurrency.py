@@ -27,6 +27,21 @@ PORTS = {'sqlite': 21000, 'mysql': 21010, 'pgsql': 21020}
 WORKER_TIMEOUT = 120
 TWO_PHASE = {'C04', 'C08'}
 
+MANDATORY_VERIFIER_CHECKS: dict[tuple[str, str], list[str]] = {
+    ('C01', 'full'): ['exactly one successful create', 'exactly one refusal', 'exactly one final folder'],
+    ('C02', 'full'): ['exactly one successful membership', 'one final membership'],
+    ('C03', 'full'): ['exactly one successful insert', 'one final membership pair'],
+    ('C04', '4a'): ['C04-A production folder list count', 'C04-A distinct folder display_order'],
+    ('C04', 'full'): ['C04-B entry_a associated', 'C04-B entry_b associated', 'C04-B distinct membership display_order'],
+    ('C05', 'full'): ['underlying entry preserved', 'folder row removed'],
+    ('C06', 'full'): ['c06 setup had no gallery race membership', 'blog folder membership for shared id preserved'],
+    ('C07', 'full'): ['predelete entry has no orphan memberships globally', 'data table dropped'],
+    ('C08', 'a'): ['phase a original uid absent after delete', 'phase a orphan memberships absent'],
+    ('C08', 'full'): ['phase b account identity distinct from phase a', 'phase b deleted uid absent by uid'],
+    ('C09', 'full'): ['deleted uid absent by uid', 'control membership preserved'],
+    ('C10', 'full'): ['worker0 staged changed value before rollback', 'folder_b subsequent mutation persisted'],
+}
+
 
 def _realpath_under(path: str, root: str) -> str:
     real = os.path.realpath(path)
@@ -90,9 +105,9 @@ def prepare_sqlite_board(board_dir: str) -> dict:
     return json.loads(proc.stdout.strip())
 
 
-def save_scenario_evidence(scratch_root: str, scenario: str, engine: str, payload: dict) -> str:
+def save_scenario_evidence(scratch_root: str, scenario: str, engine: str, payload: dict, *, label: str) -> str:
     _realpath_under(scratch_root, scratch_root)
-    path = os.path.join(scratch_root, f'{scenario.lower()}-{engine}-evidence.json')
+    path = os.path.join(scratch_root, f'{scenario.lower()}-{engine}-{label}-evidence.json')
     with open(path, 'w', encoding='utf-8') as handle:
         json.dump(payload, handle, indent=2)
     return path
@@ -213,26 +228,37 @@ def run_workers(
         try:
             results = [first.get(timeout=WORKER_TIMEOUT + 30), second.get(timeout=WORKER_TIMEOUT + 30)]
         except multiprocessing.TimeoutError:
-            return [], [{'timeout': True}], 'worker pool timed out'
+            return [], [{'timeout': True}], 'worker pool timed out', []
     if len(results) != 2:
         return [], [], f'expected 2 worker results, got {len(results)}'
     outcomes: list[dict] = []
     diagnostics: list[dict] = []
     errors: list[str] = []
+    worker_records: list[dict] = []
     for worker_id, proc in enumerate(results):
         payload, error = _validate_worker_process(worker_id, proc, scenario, state, state_path)
-        if isinstance(payload, dict) and payload:
-            diagnostics.append(payload if error else {k: payload[k] for k in ('worker', 'ok', 'scenario', 'phase') if k in payload})
+        file_payload = _load_worker_file(state_path, worker_id)
+        record = {
+            'worker': worker_id,
+            'validation_error': error,
+            'process_exit': proc.returncode,
+            'stdout_tail': proc.stdout[-2000:],
+            'stderr_tail': (proc.stderr or '')[-1000:],
+            'file_outcome': file_payload,
+            'payload': payload if isinstance(payload, dict) else None,
+        }
+        worker_records.append(record)
+        diagnostics.append(record)
         if error:
             errors.append(error)
         else:
             outcomes.append(payload)
     if errors:
-        return outcomes, diagnostics, '; '.join(errors)
-    return outcomes, diagnostics, None
+        return outcomes, diagnostics, '; '.join(errors), worker_records
+    return outcomes, diagnostics, None, worker_records
 
 
-def _validate_verifier_payload(payload: dict | None, scenario: str) -> str | None:
+def _validate_verifier_payload(payload: dict | None, scenario: str, phase: str = 'full') -> str | None:
     if not isinstance(payload, dict):
         return 'verifier missing payload'
     if str(payload.get('scenario', '')).upper() not in (scenario.upper(), ''):
@@ -249,6 +275,21 @@ def _validate_verifier_payload(payload: dict | None, scenario: str) -> str | Non
             return f'verifier check failed: {entry.get("check")}'
     if not payload.get('ok'):
         return 'verifier ok=false'
+    if not isinstance(payload.get('ok'), bool):
+        return 'verifier ok is not boolean'
+    declared_phase = str(payload.get('phase') or payload.get('subcase') or phase)
+    if phase != 'full' and declared_phase not in (phase, {'4a': '4a', 'a': 'a'}.get(phase, phase)):
+        return f'verifier phase mismatch expected {phase} got {declared_phase}'
+    mandatory = MANDATORY_VERIFIER_CHECKS.get((scenario.upper(), phase), [])
+    names = [entry['check'] for entry in checks]
+    for required in mandatory:
+        if required not in names:
+            return f'verifier missing mandatory check {required}'
+        matching = [entry for entry in checks if entry['check'] == required]
+        if len(matching) != 1:
+            return f'verifier duplicate or missing mandatory check {required}'
+        if not matching[0]['pass']:
+            return f'verifier mandatory check failed: {required}'
     return None
 
 
@@ -267,7 +308,7 @@ def _run_verify(board_dir: str, scenario: str, state_path: str, phase: str = 'fu
         payload = _json_payload(verify.stdout)
     except (json.JSONDecodeError, ValueError):
         return False, None, 'verify produced invalid JSON'
-    validation_error = _validate_verifier_payload(payload, scenario)
+    validation_error = _validate_verifier_payload(payload, scenario, phase)
     if validation_error:
         return False, payload, validation_error
     return True, payload, detail
@@ -282,7 +323,17 @@ def _validate_setup_payload(payload: dict, scenario: str) -> str | None:
 
 
 def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None) -> tuple[bool, str, dict]:
-    result: dict = {'workers': [], 'verifier': None, 'diagnostics': []}
+    result: dict = {
+        'workers': [],
+        'worker_records': [],
+        'setup': None,
+        'setup_b': None,
+        'workers_phase_a': [],
+        'verifier_phase_a': None,
+        'workers_phase_b': [],
+        'verifier': None,
+        'diagnostics': [],
+    }
 
     if server_ctx is not None and server_ctx.server is not None:
         server_ctx.stop()
@@ -298,22 +349,37 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         timeout=WORKER_TIMEOUT,
     )
     if setup.returncode != 0:
+        result['setup'] = {'exit': setup.returncode, 'stderr': setup.stderr, 'stdout': setup.stdout}
         return False, setup.stderr or setup.stdout, result
     try:
         setup_payload = _json_payload(setup.stdout)
     except (json.JSONDecodeError, ValueError):
         return False, 'setup produced invalid JSON', result
     setup_error = _validate_setup_payload(setup_payload, scenario)
+    result['setup'] = {'exit': setup.returncode, 'payload': setup_payload}
     if setup_error:
         return False, setup_error, result
+
+    race_order = os.environ.get('CONCURRENCY_RACE_ORDER', '').strip()
+    if race_order:
+        set_race = subprocess.run(
+            php_cmd(os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'), 'concurrency-set-race', race_order, state_path),
+            cwd=board_dir,
+            capture_output=True,
+            text=True,
+            timeout=30,
+        )
+        result['race_order_setup'] = {'exit': set_race.returncode, 'stdout': set_race.stdout, 'stderr': set_race.stderr}
 
     with open(state_path, encoding='utf-8') as handle:
         state = json.load(handle)
 
-    outcomes, diagnostics, worker_error = run_workers(board_dir, scenario, state_path, state)
+    outcomes, diagnostics, worker_error, worker_records = run_workers(board_dir, scenario, state_path, state)
     result['workers'].extend(outcomes)
+    result['worker_records'].extend(worker_records)
     result['diagnostics'].extend(diagnostics)
     if worker_error:
+        result['worker_error'] = worker_error
         return False, worker_error, result
 
     if scenario in TWO_PHASE:
@@ -324,8 +390,10 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         with open(state_path, 'w', encoding='utf-8') as handle:
             json.dump(merged, handle)
 
+        result['workers_phase_a'] = outcomes
         phase = 'a' if scenario == 'C08' else '4a'
         ok_a, payload_a, detail_a = _run_verify(board_dir, scenario, state_path, phase)
+        result['verifier_phase_a'] = payload_a
         if not ok_a:
             result['verifier'] = payload_a
             return False, f'phase verify failed: {detail_a}', result
@@ -338,21 +406,26 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
             timeout=WORKER_TIMEOUT,
         )
         if setup_b.returncode != 0:
+            result['setup_b'] = {'exit': setup_b.returncode, 'stderr': setup_b.stderr, 'stdout': setup_b.stdout}
             return False, setup_b.stderr or setup_b.stdout, result
         try:
             setup_b_payload = _json_payload(setup_b.stdout)
         except (json.JSONDecodeError, ValueError):
             return False, 'setup-b produced invalid JSON', result
         setup_b_error = _validate_setup_payload(setup_b_payload, scenario)
+        result['setup_b'] = {'exit': setup_b.returncode, 'payload': setup_b_payload}
         if setup_b_error:
             return False, f'setup-b: {setup_b_error}', result
 
         with open(state_path, encoding='utf-8') as handle:
             state_b = json.load(handle)
-        outcomes_b, diagnostics_b, worker_error_b = run_workers(board_dir, scenario, state_path, state_b)
+        outcomes_b, diagnostics_b, worker_error_b, worker_records_b = run_workers(board_dir, scenario, state_path, state_b)
+        result['workers_phase_b'] = outcomes_b
         result['workers'].extend(outcomes_b)
+        result['worker_records'].extend(worker_records_b)
         result['diagnostics'].extend(diagnostics_b)
         if worker_error_b:
+            result['worker_error'] = worker_error_b
             return False, worker_error_b, result
 
     ok, payload, detail = _run_verify(board_dir, scenario, state_path)
@@ -378,6 +451,8 @@ def main():
     p.add_argument('--scratch', required=True)
     p.add_argument('--port', type=int, default=0)
     p.add_argument('--scenario', default='', help='Run a single scenario (e.g. C01); default runs C01–C10.')
+    p.add_argument('--label', default='final', help='Evidence label suffix (e.g. attempt1, final).')
+    p.add_argument('--race-order', default='concurrent', choices=['concurrent', 'delete_first', 'folder_first'])
     a = p.parse_args()
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
@@ -403,8 +478,16 @@ def main():
             acp = activate_with_retry(harness_board, ctx)
             prepare_showcases(ctx, acp)
             state_path = os.path.join(sub, 'state.json')
+            os.environ['CONCURRENCY_RACE_ORDER'] = a.race_order if scenario in ('C08', 'C09') else ''
             ok, detail, evidence = run_scenario(ctx.board, scenario, state_path, ctx)
-            save_scenario_evidence(scratch_root, scenario, a.engine, {'ok': ok, 'detail': detail, **evidence})
+            os.environ.pop('CONCURRENCY_RACE_ORDER', None)
+            save_scenario_evidence(
+                scratch_root,
+                scenario,
+                a.engine,
+                {'ok': ok, 'detail': detail, 'head': os.environ.get('MYSHOWCASE_HEAD', ''), **evidence},
+                label=a.label,
+            )
             if ok:
                 passed += 1
                 print(f'PASS {scenario} ({a.engine}) {detail[:1200]}')
