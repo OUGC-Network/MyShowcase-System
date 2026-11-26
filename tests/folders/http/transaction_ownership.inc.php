@@ -104,6 +104,25 @@ $folderNameIndependent = static function (int $folderId) use ($independentPdo, $
     return is_array($row) ? (string)($row['name'] ?? '') : null;
 };
 
+$folderDescriptionIndependent = static function (int $folderId) use ($independentPdo, $db): ?string {
+    $pdo = $independentPdo();
+    $table = $db->table_prefix . 'myshowcase_folders';
+    $stmt = $pdo->prepare("SELECT description FROM {$table} WHERE folder_id = ?");
+    $stmt->execute([$folderId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    return is_array($row) ? (string)($row['description'] ?? '') : null;
+};
+
+$stagingAbsentIndependent = static function (int $folderId, string $stagingValue) use ($independentPdo, $db): bool {
+    $pdo = $independentPdo();
+    $table = $db->table_prefix . 'myshowcase_folders';
+    $stmt = $pdo->prepare("SELECT COUNT(*) FROM {$table} WHERE folder_id = ? AND description = ?");
+    $stmt->execute([$folderId, $stagingValue]);
+
+    return (int)$stmt->fetchColumn() === 0;
+};
+
 $outerBeginSql = static function () use ($db): string {
     return match (SchemaManager::engine()) {
         SchemaManager::ENGINE_SQLITE => 'BEGIN IMMEDIATE',
@@ -128,6 +147,10 @@ $check($sentinelFolder > 0, 'r11 sentinel folder created');
 $baselineName = (string)$db->fetch_field(
     $db->simple_select('myshowcase_folders', 'name', "folder_id='{$sentinelFolder}'"),
     'name'
+);
+$baselineDescription = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
+    'description'
 );
 
 // R11-A — same-instance nested acquisition
@@ -187,7 +210,14 @@ try {
 $check($secondCanAcquire, 'r11 B subsequent acquisition succeeds after release');
 
 // R11-C1 — external transaction before first write
+$db->update_query(
+    'myshowcase_folders',
+    ['name' => $baselineName, 'description' => $baselineDescription],
+    "folder_id='{$sentinelFolder}'"
+);
 $db->write_query($outerBeginSql());
+$db->update_query('myshowcase_folders', ['description' => 'C1 staging'], "folder_id='{$sentinelFolder}'");
+$check($stagingAbsentIndependent($sentinelFolder, 'C1 staging'), 'r11 C1 staged description not committed independently');
 $folderRefused = false;
 
 try {
@@ -204,15 +234,17 @@ $exists = (int)$db->fetch_field(
 $check($folderRefused, 'r11 C1 folder operation refused under empty external transaction');
 $check($exists === 0, 'r11 C1 folder mutation did not occur');
 $check(!FolderConnectionTransactionCoordinator::folderOwnsConnection($db, $primaryRepo), 'r11 C1 coordinator did not claim external transaction');
-$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 sentinel not committed independently before external release');
-$db->update_query('myshowcase_folders', ['description' => 'C1 staging'], "folder_id='{$sentinelFolder}'");
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 sentinel name not committed independently during external transaction');
 $uncommittedC1 = (string)$db->fetch_field(
     $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
     'description'
 );
-$check($uncommittedC1 === 'C1 staging', 'r11 C1 external owner retained control after refusal');
+$check($uncommittedC1 === 'C1 staging', 'r11 C1 external owner retained staged description after refusal');
+$check($stagingAbsentIndependent($sentinelFolder, 'C1 staging'), 'r11 C1 staged description still uncommitted independently after refusal');
 $db->write_query('ROLLBACK');
-$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 deliberate external rollback removed staging independently');
+$check($stagingAbsentIndependent($sentinelFolder, 'C1 staging'), 'r11 C1 deliberate external rollback removed staged description independently');
+$check($folderDescriptionIndependent($sentinelFolder) === $baselineDescription, 'r11 C1 deliberate external rollback restored description independently');
+$check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 deliberate external rollback restored name independently');
 
 // R11-C2 — external transaction with sentinel write
 $db->write_query($outerBeginSql());
@@ -245,6 +277,7 @@ $c2FollowUp = (string)$db->fetch_field(
     'description'
 );
 $check($c2FollowUp === 'C2 follow-up', 'r11 C2 external owner still controls transaction after follow-up write');
+$check($stagingAbsentIndependent($sentinelFolder, 'C2 follow-up'), 'r11 C2 follow-up description not committed independently before rollback');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 follow-up not committed independently before rollback');
 $db->write_query('ROLLBACK');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 external rollback removed sentinel (independent)');
@@ -313,23 +346,38 @@ $check($writeFailed, 'r11 D controlled write failure after initial mutation');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 D no partial commit visible independently');
 $check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D', 'ok', FolderVisibilities::Public), 'r11 D subsequent mutation succeeds');
 
-// R11-D auto — manager rollback after real write without manual repository rollback
-putenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE=1');
-$autoFailed = false;
-
-try {
-    $mg->createFolder($memberUid, 'R11 D auto sentinel', '', FolderVisibilities::Public);
-} catch (RuntimeException) {
-    $autoFailed = true;
-}
-
-putenv('MYSHOWCASE_FOLDER_SIMULATE_POST_WRITE_FAILURE=');
-$check($autoFailed, 'r11 D auto manager path rejected post-write failure');
+// R11-D auto — manager rollback after showcase-lock write without manual repository rollback
+$folderCount = (int)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}' AND user_id='{$memberUid}'"),
+    'c'
+);
+$beforeConfig = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_config', 'folders_label_plural', "showcase_id='{$gallery}'"),
+    'folders_label_plural'
+);
+$db->update_query('myshowcase_config', ['folders_max_per_user' => $folderCount], "showcase_id='{$gallery}'");
+$autoDenied = $mg->createFolder($memberUid, 'R11 D auto limit blocked', '', FolderVisibilities::Public) === false;
+$db->update_query('myshowcase_config', ['folders_max_per_user' => 0], "showcase_id='{$gallery}'");
+$check($autoDenied, 'r11 D auto manager denied folder after lock write');
 $check(!FolderConnectionTransactionCoordinator::connectionHasFolderOwner($db), 'r11 D auto ownership released after failure');
 $check((int)$db->fetch_field(
-    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='R11 D auto sentinel'"),
+    $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "name='R11 D auto limit blocked'"),
     'c'
-) === 0, 'r11 D auto partial folder row absent independently');
+) === 0, 'r11 D auto attempted folder absent on owner connection');
+$afterConfig = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_config', 'folders_label_plural', "showcase_id='{$gallery}'"),
+    'folders_label_plural'
+);
+$check($afterConfig === $beforeConfig, 'r11 D auto showcase config unchanged after rollback');
+$independentConfig = static function () use ($independentPdo, $db, $gallery): string {
+    $pdo = $independentPdo();
+    $table = $db->table_prefix . 'myshowcase_config';
+    $stmt = $pdo->prepare("SELECT folders_label_plural FROM {$table} WHERE showcase_id = ?");
+    $stmt->execute([$gallery]);
+
+    return (string)($stmt->fetchColumn() ?: '');
+};
+$check($independentConfig() === $beforeConfig, 'r11 D auto showcase config unchanged independently');
 $check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D auto', 'ok', FolderVisibilities::Public), 'r11 D auto subsequent mutation succeeds');
 
 // R11-E — successful commit and reuse
@@ -398,14 +446,3 @@ try {
 
 $check($externalStillBlocks, 'r11 F external transaction still blocks folder acquisition');
 $db->write_query('ROLLBACK');
-
-FolderConnectionTransactionCoordinator::harnessSimulateIndeterminateState($db);
-$blockedRefused = false;
-
-try {
-    $mg->foldersRepository()->begin();
-} catch (RuntimeException) {
-    $blockedRefused = true;
-}
-
-$check($blockedRefused, 'r11 F unusable connection refuses further acquisition');

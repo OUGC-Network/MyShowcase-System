@@ -6,9 +6,20 @@ declare(strict_types=1);
  * Supplementary coordinator contract checks (not a three-engine board run).
  */
 
-use MyShowcase\Repository\FolderConnectionTransactionCoordinator;
+define('MyShowcase\ROOT', dirname(__DIR__, 2) . '/Upload/inc/plugins/myshowcase');
 
-require_once dirname(__DIR__, 2) . '/Upload/inc/plugins/myshowcase/src/Repository/FolderConnectionTransactionCoordinator.php';
+spl_autoload_register(static function (string $class): void {
+    if (str_starts_with($class, 'MyShowcase\\')) {
+        $file = \MyShowcase\ROOT . '/src/' . str_replace('\\', '/', substr($class, 11)) . '.php';
+
+        if (is_file($file)) {
+            require_once $file;
+        }
+    }
+});
+
+use MyShowcase\Repository\FolderConnectionTransactionCoordinator;
+use MyShowcase\Repository\FoldersRepository;
 
 $passes = 0;
 $failures = [];
@@ -40,6 +51,18 @@ if ($tmp !== false) {
     $check($rootA !== $rootB, 'coordinator distinct PDO roots stay independent');
     @unlink($tmp);
 }
+
+$repository = (new ReflectionClass(FoldersRepository::class))->newInstanceWithoutConstructor();
+$indeterminateRefused = false;
+
+try {
+    FolderConnectionTransactionCoordinator::assertCanAcquire($unknownDriver, $repository);
+} catch (RuntimeException) {
+    $indeterminateRefused = true;
+}
+
+$check($indeterminateRefused, 'coordinator refuses acquisition before start when state is indeterminate');
+$check(!$repository->ownsTransaction(), 'coordinator did not register ownership after indeterminate refusal');
 
 echo json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n";
 exit($failures === [] ? 0 : 1);

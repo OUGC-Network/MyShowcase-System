@@ -296,10 +296,6 @@ switch ($command) {
         exit(2);
 
     case 'transaction-ownership':
-        if (!defined('MYSHOWCASE_FOLDER_HTTP_FIXTURE')) {
-            define('MYSHOWCASE_FOLDER_HTTP_FIXTURE', true);
-        }
-
         $gallery = $showcaseId('gallery');
 
         if ($gallery <= 0) {
