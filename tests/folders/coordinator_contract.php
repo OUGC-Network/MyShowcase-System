@@ -49,6 +49,16 @@ if ($tmp !== false) {
     $rootA = FolderConnectionTransactionCoordinator::connectionRoot($wrapA);
     $rootB = FolderConnectionTransactionCoordinator::connectionRoot($wrapB);
     $check($rootA !== $rootB, 'coordinator distinct PDO roots stay independent');
+    FolderConnectionTransactionCoordinator::markConnectionUnusable($wrapA);
+    $blocked = false;
+
+    try {
+        FolderConnectionTransactionCoordinator::assertCanAcquire($wrapA, (new ReflectionClass(FoldersRepository::class))->newInstanceWithoutConstructor());
+    } catch (RuntimeException) {
+        $blocked = true;
+    }
+
+    $check($blocked, 'coordinator blocks acquisition after recovery marked connection unusable');
     @unlink($tmp);
 }
 
@@ -69,7 +79,7 @@ $mysqliHost = getenv('MYSQL_HOST') ?: '127.0.0.1';
 $mysqliUser = getenv('MYSQL_USER') ?: 'root';
 
 if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('mysqli')) {
-    $mysqli = @new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', '', (int)$mysqliPort);
+    $mysqli = @new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
 
     if (!$mysqli->connect_errno) {
         $wrap = (object)['write_link' => $mysqli];
@@ -83,8 +93,44 @@ if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('m
             'mysqli transaction probe reports active inside transaction'
         );
         $mysqli->rollback();
+
+        $mysqli->begin_transaction();
+        $mysqli->query('SAVEPOINT ext_owner_contract_sp');
+        $before = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
+        $stillThere = $mysqli->query('RELEASE SAVEPOINT ext_owner_contract_sp');
+        $refused = false;
+
+        try {
+            FolderConnectionTransactionCoordinator::assertCanAcquire($wrap, $repository);
+        } catch (RuntimeException) {
+            $refused = true;
+        }
+
+        $check($before === FolderConnectionTransactionCoordinator::STATE_ACTIVE, 'mysqli external transaction active before refusal');
+        $check($refused, 'mysqli folder acquisition refused with external transaction');
+        $check((bool)$stillThere, 'mysqli external savepoint released after inspection');
+        $mysqli->rollback();
+
+        $closed = new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
+        $closedWrap = (object)['write_link' => $closed];
+        $closed->close();
+        try {
+            $closedState = FolderConnectionTransactionCoordinator::connectionTransactionState($closedWrap);
+            $check(
+                $closedState !== FolderConnectionTransactionCoordinator::STATE_IDLE,
+                'mysqli unexpected probe failure does not classify as idle'
+            );
+        } catch (\Throwable) {
+            $check(true, 'mysqli unexpected probe failure does not classify as idle');
+        }
         $mysqli->close();
+    } else {
+        $failures[] = 'mysqli scratch endpoint connect failed';
+        echo "FAIL mysqli scratch endpoint connect failed\n";
     }
+} else {
+    $failures[] = 'mysqli extension or scratch endpoint unavailable';
+    echo "FAIL mysqli extension or scratch endpoint unavailable\n";
 }
 
 $pgsqlPort = getenv('PGPORT') ?: '5433';
@@ -106,8 +152,18 @@ if ($pgsqlHost === '127.0.0.1' && $pgsqlPort === '5433' && function_exists('pg_c
             'pgsql pg_transaction_status reports active inside transaction'
         );
         @pg_query($pg, 'ROLLBACK');
-        @pg_close($pg);
+        pg_close($pg);
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) !== FolderConnectionTransactionCoordinator::STATE_IDLE,
+            'pgsql closed connection does not classify as idle'
+        );
+    } else {
+        $failures[] = 'pgsql scratch endpoint connect failed';
+        echo "FAIL pgsql scratch endpoint connect failed\n";
     }
+} else {
+    $failures[] = 'pgsql extension or scratch endpoint unavailable';
+    echo "FAIL pgsql extension or scratch endpoint unavailable\n";
 }
 
 echo json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n";

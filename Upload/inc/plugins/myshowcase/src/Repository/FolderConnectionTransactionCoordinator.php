@@ -263,34 +263,70 @@ final class FolderConnectionTransactionCoordinator
     private static function mysqliTransactionState(mysqli $link): string
     {
         try {
-            if (!$link->query('SAVEPOINT ' . self::MYSQLI_SAVEPOINT_PROBE)) {
+            $savepoint = self::MYSQLI_SAVEPOINT_PROBE;
+
+            if (!$link->query('SAVEPOINT ' . $savepoint)) {
+                return self::STATE_UNKNOWN;
+            }
+
+            $released = $link->query('RELEASE SAVEPOINT ' . $savepoint);
+
+            if ($released) {
+                return self::STATE_ACTIVE;
+            }
+
+            if ($link->errno === 1305) {
+                return self::STATE_IDLE;
+            }
+
+            return self::STATE_UNKNOWN;
+        } catch (\Throwable $exception) {
+            if ($exception instanceof \mysqli_sql_exception && $exception->getCode() === 1305) {
                 return self::STATE_IDLE;
             }
 
             try {
-                return $link->query('RELEASE SAVEPOINT ' . self::MYSQLI_SAVEPOINT_PROBE)
-                    ? self::STATE_ACTIVE
-                    : self::STATE_UNKNOWN;
+                if ($link->errno === 1305) {
+                    return self::STATE_IDLE;
+                }
             } catch (\Throwable) {
-                return self::STATE_IDLE;
+                return self::STATE_UNKNOWN;
             }
-        } catch (\Throwable) {
+
             return self::STATE_UNKNOWN;
         }
     }
 
-    /** @param resource $connection */
-    private static function pgsqlResourceTransactionState(mixed $connection): string
+    /** @param PgSqlConnection|resource $connection */
+    private static function syncPgsqlConnection(mixed $connection): void
     {
-        $status = @pg_transaction_status($connection);
-
-        if ($status === false) {
-            return self::STATE_UNKNOWN;
+        while (@pg_connection_busy($connection)) {
         }
 
-        return in_array($status, [PGSQL_TRANSACTION_ACTIVE, PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR], true)
-            ? self::STATE_ACTIVE
-            : self::STATE_IDLE;
+        while (@pg_get_result($connection)) {
+        }
+    }
+
+    private static function pgsqlResourceTransactionState(mixed $connection): string
+    {
+        try {
+            self::syncPgsqlConnection($connection);
+            $status = @pg_transaction_status($connection);
+
+            if ($status === false) {
+                return self::STATE_UNKNOWN;
+            }
+
+            return match ($status) {
+                PGSQL_TRANSACTION_IDLE => self::STATE_IDLE,
+                PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR => self::STATE_ACTIVE,
+                PGSQL_TRANSACTION_ACTIVE => self::STATE_ACTIVE,
+                PGSQL_TRANSACTION_UNKNOWN => self::STATE_UNKNOWN,
+                default => self::STATE_UNKNOWN,
+            };
+        } catch (\Throwable) {
+            return self::STATE_UNKNOWN;
+        }
     }
 
     private static function assertConnectionUsable(object $root): void

@@ -420,6 +420,13 @@ try {
 }
 
 $check($abortRepo->reorderWritesApplied() === 1, 'r11 D reorder first write applied before controlled failure');
+$intendedFirstOrder = 0;
+$check($abortRepo->firstReorderDisplayOrder() === $intendedFirstOrder, 'r11 D reorder staged intended display_order before abort');
+$check($abortRepo->firstReorderDisplayOrder() !== $orderB, 'r11 D reorder staged display_order differs from original committed value');
+$check(
+    $abortRepo->firstReorderObservedOnConnection() === $intendedFirstOrder,
+    'r11 D reorder owner connection shows staged display_order before rollback'
+);
 
 $foldersProperty->setValue($mg, new FoldersRepository($db, $showcaseEntity));
 $check($reorderThrew, 'r11 D reorder manager path failed after first write');

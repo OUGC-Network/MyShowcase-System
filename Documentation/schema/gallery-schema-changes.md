@@ -463,17 +463,26 @@ propagates acquisition failures as exceptions and rolls back on errors after a w
 MyBB selectable drivers (`inc/src/Maintenance/functions_db.php`, `inc/init.php` `match`) map `sqlite` → `DB_SQLite`,
 `mysql_pdo` → `MysqlPdoDbDriver`, `pgsql_pdo` → `PostgresPdoDbDriver`, `mysqli` → `DB_MySQLi`, and `pgsql` → `DB_PgSQL`.
 `bin/cli install` with `getAvailableDatabaseDriversData(false)` offers PDO-first engines (`mysql` / `pgsql` / `sqlite`);
-legacy `mysqli` and `pgsql` remain valid configured types. Transaction observation: write `PDO` + `PDO::inTransaction()`;
-`mysqli` SAVEPOINT/RELEASE pair on `write_link` (RELEASE success ⇒ active transaction); `pg_transaction_status()` on
-`PgSql\Connection` or legacy pgsql link resources. Unrecognized write surfaces remain **indeterminate**.
+legacy `mysqli` and `pgsql` remain valid configured types. Transaction observation: write `PDO` + `PDO::inTransaction()`; `mysqli` nested SAVEPOINT probe on `write_link`
+(`RELEASE SAVEPOINT msc_folder_txn_probe` succeeding ⇒ active transaction; errno `1305` after a successful `SAVEPOINT`
+⇒ idle; any other probe failure ⇒ **indeterminate**). Legacy PostgreSQL uses `pg_transaction_status()` on
+`PgSql\Connection` after `pg_connection_busy` / `pg_get_result` synchronization (matching `DB_PgSQL::query`);
+`IDLE` ⇒ idle; `INTRANS`/`INERROR`/`ACTIVE` ⇒ active; `UNKNOWN` or inspection failure ⇒ **indeterminate**). Probes
+must not disturb externally owned savepoints. Failed acquisition/release recovery issues
+`ROLLBACK` only while folder ownership is registered and marks the connection unusable when `ROLLBACK` fails or state stays
+non-idle. Unrecognized write surfaces remain **indeterminate**.
 
 | Config / CLI engine | MyBB driver class | Verified R11 (scratch) | Transaction-state mechanism |
 |---|---|---|---|
-| `sqlite` | `DB_SQLite` | yes (SQLite temp board) | Inner PDO + `PDO::inTransaction()`; `BEGIN IMMEDIATE` lock |
+| `sqlite` | `DB_SQLite` | yes | Inner PDO + `PDO::inTransaction()`; `BEGIN IMMEDIATE` lock |
 | `mysql` (PDO install) | `MysqlPdoDbDriver` | yes | Write PDO + `PDO::inTransaction()` |
 | `pgsql` (PDO install) | `PostgresPdoDbDriver` | yes | Write PDO + `PDO::inTransaction()` |
-| `mysqli` | `DB_MySQLi` | coordinator contract only | SAVEPOINT/RELEASE on write `mysqli` (full-board R11 unverified — CLI default is PDO) |
-| `pgsql` (legacy ext) | `DB_PgSQL` | coordinator contract only | `pg_transaction_status()` on `PgSql\Connection` (full-board R11 unverified) |
+| `mysqli` | `DB_MySQLi` | yes (scratch config switch after PDO install) | SAVEPOINT/RELEASE probe on write `mysqli` |
+| `pgsql` (legacy ext) | `DB_PgSQL` | yes (R11 68/68; scratch config switch after PDO install) | Synchronized `pg_transaction_status()` on `PgSql\Connection` |
+
+Native `DB_PgSQL` full `run-checks` domain/lifecycle seeding can fail on this board generation when
+`DB_PgSQL::insert_id()` calls `currval` before the serial sequence is defined in-session (MyBB core query at
+`inc/db_pgsql.php`); PDO `PostgresPdoDbDriver` lifecycle checks remain verified separately.
 
 On SQLite, successful `BEGIN IMMEDIATE` acceptance is verified when the driver does not reject the start statement.
 MySQL and PostgreSQL PDO acquisition additionally requires an active transaction state after the start statement; failed

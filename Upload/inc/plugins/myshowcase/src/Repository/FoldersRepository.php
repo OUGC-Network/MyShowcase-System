@@ -147,15 +147,21 @@ class FoldersRepository
                 $state === FolderConnectionTransactionCoordinator::STATE_IDLE
                 && FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)
             ) {
-                $this->attemptOwnerRecoveryRollback();
-                $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+                if ($this->attemptOwnerRecoveryRollback()) {
+                    $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
 
-                if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
-                    $this->owns_transaction = false;
-                    FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+                    if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                        $this->owns_transaction = false;
+                        FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
 
-                    throw new RuntimeException("Folder transaction {$sql} failed.");
+                        throw new RuntimeException("Folder transaction {$sql} failed.");
+                    }
                 }
+
+                FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+                $this->owns_transaction = false;
+
+                throw new RuntimeException("Folder transaction {$sql} failed.");
             }
 
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
@@ -177,14 +183,15 @@ class FoldersRepository
 
         if ($state === FolderConnectionTransactionCoordinator::STATE_UNKNOWN) {
             if (FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)) {
-                $this->attemptOwnerRecoveryRollback();
-                $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+                if ($this->attemptOwnerRecoveryRollback()) {
+                    $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
 
-                if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
-                    $this->owns_transaction = false;
-                    FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+                    if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                        $this->owns_transaction = false;
+                        FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
 
-                    throw new RuntimeException("Folder transaction {$sql} left an indeterminate connection state.");
+                        throw new RuntimeException("Folder transaction {$sql} left an indeterminate connection state.");
+                    }
                 }
             }
 
@@ -201,18 +208,44 @@ class FoldersRepository
     private function abortUnconfirmedStart(string $engine): void
     {
         try {
-            $this->database->write_query('ROLLBACK');
+            if ($this->database->write_query('ROLLBACK') === false) {
+                FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+
+                return;
+            }
+
+            $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+            if ($state !== FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+            }
         } catch (\Throwable) {
-            // Preserve the original acquisition failure when rollback is not possible.
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
         }
     }
 
-    private function attemptOwnerRecoveryRollback(): void
+    private function attemptOwnerRecoveryRollback(): bool
     {
         try {
-            $this->database->write_query('ROLLBACK');
+            if ($this->database->write_query('ROLLBACK') === false) {
+                FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+
+                return false;
+            }
+
+            $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+            if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                return true;
+            }
+
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+
+            return false;
         } catch (\Throwable) {
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+
+            return false;
         }
     }
 

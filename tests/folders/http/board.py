@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """Folder domain checks on a temporary board (T5 Batch 1 corrective). Three engines via --engine.
 
-    python3 tests/folders/http/board.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N]
+    python3 tests/folders/http/board.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N] [--db-driver mysqli|pgsql]
 """
 import argparse
 import json
@@ -17,7 +17,13 @@ import board as harness_board  # noqa: E402
 from acp import Acp  # noqa: E402
 
 sys.path.insert(0, HERE)
-from board_common import activate_with_retry, php_cmd  # noqa: E402
+from board_common import (  # noqa: E402
+    activate_with_retry,
+    php_cmd,
+    restart_scratch_board_server,
+    switch_scratch_native_driver,
+    verify_runtime_driver,
+)
 
 
 def php_fixture(ctx, command: str = 'run-checks'):
@@ -53,15 +59,21 @@ def main():
     p.add_argument('--scratch', required=True)
     p.add_argument('--port', type=int, default=0)
     p.add_argument('--command', default='run-checks', choices=['run-checks', 'transaction-ownership'])
+    p.add_argument('--db-driver', default='', choices=['', 'mysqli', 'pgsql'])
     a = p.parse_args()
+
+    if a.db_driver and a.engine not in ('mysql', 'pgsql'):
+        sys.exit('--db-driver is only valid with --engine mysql or pgsql')
 
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
 
     port = a.port or {'sqlite': 18450, 'mysql': 18451, 'pgsql': 18452}[a.engine]
     os.makedirs(a.scratch, exist_ok=True)
+    suffix = f'_{a.db_driver}' if a.db_driver else ''
+    dbname = f'myshowcase_verify_{a.engine}{suffix}_{os.getpid()}'
 
-    ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, port, pl_mode='file')
+    ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, port, pl_mode='file', dbname=dbname)
     exit_code = 2
     try:
         subprocess.run(
@@ -83,6 +95,15 @@ def main():
             capture_output=True,
             text=True,
         )
+        if a.db_driver:
+            ctx.stop()
+            switch_scratch_native_driver(ctx.board, a.db_driver)
+            restart_scratch_board_server(ctx, a.scratch, port)
+            expected = {
+                'mysqli': ('DB_MySQLi', 'mysqli'),
+                'pgsql': ('DB_PgSQL', 'PgSql\\Connection'),
+            }[a.db_driver]
+            verify_runtime_driver(ctx.board, expected[0], expected[1])
         result = php_fixture(ctx, a.command)
         passes = int(result.get('passes', 0))
         failures = result.get('failures', [])
