@@ -95,9 +95,9 @@ if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('m
         $mysqli->rollback();
 
         $mysqli->begin_transaction();
-        $mysqli->query('SAVEPOINT ext_owner_contract_sp');
+        $mysqli->query('SAVEPOINT msc_folder_txn_probe');
         $before = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
-        $stillThere = $mysqli->query('RELEASE SAVEPOINT ext_owner_contract_sp');
+        $stillThere = $mysqli->query('RELEASE SAVEPOINT msc_folder_txn_probe');
         $refused = false;
 
         try {

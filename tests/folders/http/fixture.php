@@ -110,11 +110,38 @@ $insertEntry = static function (int $sid, int $uid, int $entry_id = 0, string $p
         }
     }
 
-    if ($entry_id > 0) {
+    $table = "myshowcase_data{$sid}";
+    $explicitId = $entry_id > 0;
+
+    if ($explicitId) {
         $row['entry_id'] = $entry_id;
     }
 
-    return (int)$db->insert_query("myshowcase_data{$sid}", $row);
+    $inserted = $db->insert_query($table, $row, !$explicitId);
+
+    if ($explicitId) {
+        if ($inserted === false) {
+            throw new RuntimeException("Explicit entry insert failed for showcase {$sid}");
+        }
+
+        $verified = (int)$db->fetch_field(
+            $db->simple_select(
+                $table,
+                'entry_id',
+                "entry_id='{$entry_id}' AND public_id='" . $db->escape_string($public) . "'",
+                ['limit' => 1]
+            ),
+            'entry_id'
+        );
+
+        if ($verified !== $entry_id) {
+            throw new RuntimeException("Explicit entry {$entry_id} not found after insert on showcase {$sid}");
+        }
+
+        return $entry_id;
+    }
+
+    return (int)$inserted;
 };
 
 $manager = static function (string $route) use ($showcaseId): FoldersManager {

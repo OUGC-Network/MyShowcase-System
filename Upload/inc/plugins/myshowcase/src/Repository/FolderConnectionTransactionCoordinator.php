@@ -27,7 +27,7 @@ final class FolderConnectionTransactionCoordinator
     public const STATE_ACTIVE = 'active';
     public const STATE_UNKNOWN = 'indeterminate';
 
-    private const MYSQLI_SAVEPOINT_PROBE = 'msc_folder_txn_probe';
+    private const MYSQLI_SAVEPOINT_PROBE = 'msc_folder_txn_state_probe';
 
     /** @var WeakMap<object, FoldersRepository>|null */
     private static ?WeakMap $folderOwners = null;
@@ -262,13 +262,17 @@ final class FolderConnectionTransactionCoordinator
 
     private static function mysqliTransactionState(mysqli $link): string
     {
-        try {
-            $savepoint = self::MYSQLI_SAVEPOINT_PROBE;
+        $savepoint = self::MYSQLI_SAVEPOINT_PROBE;
 
+        try {
             if (!$link->query('SAVEPOINT ' . $savepoint)) {
                 return self::STATE_UNKNOWN;
             }
+        } catch (\Throwable) {
+            return self::STATE_UNKNOWN;
+        }
 
+        try {
             $released = $link->query('RELEASE SAVEPOINT ' . $savepoint);
 
             if ($released) {
@@ -281,16 +285,8 @@ final class FolderConnectionTransactionCoordinator
 
             return self::STATE_UNKNOWN;
         } catch (\Throwable $exception) {
-            if ($exception instanceof \mysqli_sql_exception && $exception->getCode() === 1305) {
+            if ($exception instanceof \mysqli_sql_exception && (int)$exception->getCode() === 1305) {
                 return self::STATE_IDLE;
-            }
-
-            try {
-                if ($link->errno === 1305) {
-                    return self::STATE_IDLE;
-                }
-            } catch (\Throwable) {
-                return self::STATE_UNKNOWN;
             }
 
             return self::STATE_UNKNOWN;
@@ -301,9 +297,6 @@ final class FolderConnectionTransactionCoordinator
     private static function syncPgsqlConnection(mixed $connection): void
     {
         while (@pg_connection_busy($connection)) {
-        }
-
-        while (@pg_get_result($connection)) {
         }
     }
 
