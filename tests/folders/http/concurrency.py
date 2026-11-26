@@ -7,6 +7,7 @@ import argparse
 import json
 import multiprocessing
 import os
+import secrets
 import shutil
 import subprocess
 import sys
@@ -52,6 +53,22 @@ def _json_payload(text: str) -> dict:
     if not lines:
         raise ValueError('missing JSON payload')
     return json.loads(lines[-1])
+
+
+def _worker_outcome_path(state_path: str, worker: int) -> str:
+    return os.path.join(os.path.dirname(state_path), 'concurrency', f'worker-{worker}.json')
+
+
+def _load_worker_file(state_path: str, worker: int) -> dict | None:
+    path = _worker_outcome_path(state_path, worker)
+    if not os.path.isfile(path):
+        return None
+    try:
+        with open(path, encoding='utf-8') as handle:
+            data = json.load(handle)
+    except (json.JSONDecodeError, OSError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def prepare_sqlite_board(board_dir: str) -> dict:
@@ -135,7 +152,13 @@ def prepare_showcases(ctx, acp):
     )
 
 
-def _validate_worker_process(worker: int, proc: subprocess.CompletedProcess[str]) -> tuple[dict, str | None]:
+def _validate_worker_process(
+    worker: int,
+    proc: subprocess.CompletedProcess[str],
+    scenario: str,
+    state: dict,
+    state_path: str,
+) -> tuple[dict, str | None]:
     diag = {
         'worker': worker,
         'exit': proc.returncode,
@@ -148,18 +171,41 @@ def _validate_worker_process(worker: int, proc: subprocess.CompletedProcess[str]
         payload = _json_payload(proc.stdout)
     except (json.JSONDecodeError, ValueError) as error:
         return diag, f'worker {worker} invalid JSON: {error} body={json.dumps(diag)}'
+    file_payload = _load_worker_file(state_path, worker)
+    if file_payload is None:
+        return {**diag, 'payload': payload}, f'worker {worker} missing outcome file'
+    if file_payload != payload:
+        return {**diag, 'payload': payload, 'file_payload': file_payload}, f'worker {worker} stdout disagrees with outcome file'
     if int(payload.get('worker', -9)) != worker:
-        return diag, f'worker {worker} id mismatch in payload'
-    if proc.returncode == 1 and not str(payload.get('error', '')).strip():
+        return {**diag, 'payload': payload}, f'worker {worker} id mismatch in payload'
+    if str(payload.get('scenario', '')).upper() != scenario.upper():
+        return {**diag, 'payload': payload}, f'worker {worker} scenario mismatch expected {scenario}'
+    expected_phase = str(state.get('phase', 'a'))
+    if str(payload.get('phase', '')) != expected_phase:
+        return {**diag, 'payload': payload}, f'worker {worker} phase mismatch expected {expected_phase}'
+    expected_subcase = str(state.get('subcase', ''))
+    if expected_subcase and str(payload.get('subcase', '')) != expected_subcase:
+        return {**diag, 'payload': payload}, f'worker {worker} subcase mismatch expected {expected_subcase}'
+    if 'ok' not in payload or not isinstance(payload['ok'], bool):
+        return {**diag, 'payload': payload}, f'worker {worker} missing boolean ok field'
+    technical = str(payload.get('error', '')).strip()
+    if proc.returncode == 0 and technical:
+        return {**diag, 'payload': payload}, f'worker {worker} exit 0 with technical error: {technical}'
+    if proc.returncode == 0 and payload.get('error_class'):
+        return {**diag, 'payload': payload}, f'worker {worker} exit 0 with error_class {payload["error_class"]}'
+    if proc.returncode == 1 and not technical:
         return {**diag, 'payload': payload}, f'worker {worker} exit 1 without error field (not domain refusal)'
-    if payload.get('error'):
-        return {**diag, 'payload': payload}, f'worker {worker} reported error: {payload["error"]}'
-    if 'ok' not in payload or 'scenario' not in payload:
-        return diag, f'worker {worker} missing outcome fields'
+    if technical:
+        return {**diag, 'payload': payload}, f'worker {worker} reported error: {technical}'
     return payload, None
 
 
-def run_workers(board_dir: str, scenario: str, state_path: str) -> tuple[list[dict], list[dict], str | None]:
+def run_workers(
+    board_dir: str,
+    scenario: str,
+    state_path: str,
+    state: dict,
+) -> tuple[list[dict], list[dict], str | None]:
     args = [(scenario, wid, state_path, board_dir) for wid in (0, 1)]
     with multiprocessing.Pool(2) as pool:
         first = pool.apply_async(_worker, (args[0],))
@@ -167,19 +213,43 @@ def run_workers(board_dir: str, scenario: str, state_path: str) -> tuple[list[di
         try:
             results = [first.get(timeout=WORKER_TIMEOUT + 30), second.get(timeout=WORKER_TIMEOUT + 30)]
         except multiprocessing.TimeoutError:
-            return [], [], 'worker pool timed out'
+            return [], [{'timeout': True}], 'worker pool timed out'
     if len(results) != 2:
         return [], [], f'expected 2 worker results, got {len(results)}'
     outcomes: list[dict] = []
     diagnostics: list[dict] = []
+    errors: list[str] = []
     for worker_id, proc in enumerate(results):
-        payload, error = _validate_worker_process(worker_id, proc)
+        payload, error = _validate_worker_process(worker_id, proc, scenario, state, state_path)
+        if isinstance(payload, dict) and payload:
+            diagnostics.append(payload if error else {k: payload[k] for k in ('worker', 'ok', 'scenario', 'phase') if k in payload})
         if error:
-            if isinstance(payload, dict) and payload:
-                diagnostics.append(payload)
-            return outcomes, diagnostics, error
-        outcomes.append(payload)
+            errors.append(error)
+        else:
+            outcomes.append(payload)
+    if errors:
+        return outcomes, diagnostics, '; '.join(errors)
     return outcomes, diagnostics, None
+
+
+def _validate_verifier_payload(payload: dict | None, scenario: str) -> str | None:
+    if not isinstance(payload, dict):
+        return 'verifier missing payload'
+    if str(payload.get('scenario', '')).upper() not in (scenario.upper(), ''):
+        return f'verifier scenario mismatch {payload.get("scenario")}'
+    checks = payload.get('checks')
+    if not isinstance(checks, list) or len(checks) == 0:
+        return 'verifier missing named checks'
+    for entry in checks:
+        if not isinstance(entry, dict) or 'check' not in entry or 'pass' not in entry:
+            return 'verifier check entry malformed'
+        if not isinstance(entry['pass'], bool):
+            return f'verifier check {entry.get("check")} pass is not boolean'
+        if not entry['pass']:
+            return f'verifier check failed: {entry.get("check")}'
+    if not payload.get('ok'):
+        return 'verifier ok=false'
+    return None
 
 
 def _run_verify(board_dir: str, scenario: str, state_path: str, phase: str = 'full') -> tuple[bool, dict | None, str]:
@@ -197,9 +267,18 @@ def _run_verify(board_dir: str, scenario: str, state_path: str, phase: str = 'fu
         payload = _json_payload(verify.stdout)
     except (json.JSONDecodeError, ValueError):
         return False, None, 'verify produced invalid JSON'
-    if not payload.get('ok'):
-        return False, payload, detail
+    validation_error = _validate_verifier_payload(payload, scenario)
+    if validation_error:
+        return False, payload, validation_error
     return True, payload, detail
+
+
+def _validate_setup_payload(payload: dict, scenario: str) -> str | None:
+    if not payload.get('ok'):
+        return 'setup reported failure'
+    if str(payload.get('scenario', '')).upper() != scenario.upper():
+        return f'setup scenario mismatch {payload.get("scenario")}'
+    return None
 
 
 def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None) -> tuple[bool, str, dict]:
@@ -224,10 +303,14 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         setup_payload = _json_payload(setup.stdout)
     except (json.JSONDecodeError, ValueError):
         return False, 'setup produced invalid JSON', result
-    if not setup_payload.get('ok'):
-        return False, 'setup reported failure', result
+    setup_error = _validate_setup_payload(setup_payload, scenario)
+    if setup_error:
+        return False, setup_error, result
 
-    outcomes, diagnostics, worker_error = run_workers(board_dir, scenario, state_path)
+    with open(state_path, encoding='utf-8') as handle:
+        state = json.load(handle)
+
+    outcomes, diagnostics, worker_error = run_workers(board_dir, scenario, state_path, state)
     result['workers'].extend(outcomes)
     result['diagnostics'].extend(diagnostics)
     if worker_error:
@@ -256,7 +339,17 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         )
         if setup_b.returncode != 0:
             return False, setup_b.stderr or setup_b.stdout, result
-        outcomes_b, diagnostics_b, worker_error_b = run_workers(board_dir, scenario, state_path)
+        try:
+            setup_b_payload = _json_payload(setup_b.stdout)
+        except (json.JSONDecodeError, ValueError):
+            return False, 'setup-b produced invalid JSON', result
+        setup_b_error = _validate_setup_payload(setup_b_payload, scenario)
+        if setup_b_error:
+            return False, f'setup-b: {setup_b_error}', result
+
+        with open(state_path, encoding='utf-8') as handle:
+            state_b = json.load(handle)
+        outcomes_b, diagnostics_b, worker_error_b = run_workers(board_dir, scenario, state_path, state_b)
         result['workers'].extend(outcomes_b)
         result['diagnostics'].extend(diagnostics_b)
         if worker_error_b:
@@ -267,6 +360,15 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
     if not ok:
         return False, detail, result
     return True, json.dumps(payload), result
+
+
+def _owned_scenario_dir(scratch_root: str, scenario: str) -> str:
+    for _ in range(8):
+        token = secrets.token_hex(4)
+        sub = os.path.join(scratch_root, f'{scenario.lower()}-{token}')
+        if not os.path.exists(sub):
+            return sub
+    raise RuntimeError(f'could not allocate unique scenario directory under {scratch_root}')
 
 
 def main():
@@ -280,7 +382,11 @@ def main():
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
     scratch_root = os.path.realpath(a.scratch)
-    os.makedirs(scratch_root, exist_ok=True)
+    if os.path.isdir(scratch_root):
+        if any(os.scandir(scratch_root)):
+            sys.exit(f'refuse non-empty scratch root (caller must use a fresh directory): {scratch_root}')
+    else:
+        os.makedirs(scratch_root, exist_ok=False)
     port = a.port or PORTS[a.engine]
     scenarios = [a.scenario.upper()] if a.scenario else SCENARIOS
     for scenario in scenarios:
@@ -289,8 +395,8 @@ def main():
     passed = 0
     failed = 0
     for scenario in scenarios:
-        sub = os.path.join(scratch_root, scenario.lower())
-        os.makedirs(sub, exist_ok=True)
+        sub = _owned_scenario_dir(scratch_root, scenario)
+        os.makedirs(sub)
         ctx = harness_board.make_board(a.engine, a.mybb, sub, port + int(scenario[1:]), pl_mode='file')
         discarded = False
         try:
@@ -305,14 +411,17 @@ def main():
             else:
                 failed += 1
                 print(f'FAIL {scenario} ({a.engine}) {detail}')
-        except Exception:
+        except Exception as error:
             harness_board.discard_board(ctx, sub)
             discarded = True
-            raise
+            failed += 1
+            print(f'FAIL {scenario} ({a.engine}) exception: {error}')
         finally:
-            problems = release_board(ctx, sub, scratch_root, discarded=discarded)
-            if problems:
-                raise RuntimeError('scratch cleanup failed: ' + '; '.join(problems))
+            if not discarded:
+                problems = release_board(ctx, sub, scratch_root, discarded=False)
+                if problems:
+                    print(f'WARN cleanup: {"; ".join(problems)}', file=sys.stderr)
+                    failed += 1
     print(f'{passed} passed, {failed} failed')
     if len(scenarios) < len(SCENARIOS):
         print(f'NOTE: partial run ({len(scenarios)} scenario(s)); not a complete concurrency matrix.')

@@ -90,11 +90,14 @@ if ($command === 'concurrency-setup') {
             $state['folder_id'] = (int)$mg->createFolder($uid, 'Race folder');
             $state['entry_id'] = $insertEntry($gallery, $uid, 0, 'race-entry');
         })(),
-            'C06' => (static function () use ($mg, $uid, $gallery, $blog, $insertEntry, &$state): void {
-                $state['folder_id'] = (int)$mg->createFolder($uid, 'Entry race');
+            'C06' => (static function () use ($manager, $mg, $uid, $gallery, $blog, $insertEntry, &$state): void {
                 $shared = 42_001;
-                $state['entry_id'] = $insertEntry($gallery, $uid, 0, substr(md5('c6-g'), 0, 10), true);
+                $blogMgr = $manager('blog');
+                $state['folder_id'] = (int)$mg->createFolder($uid, 'Entry race');
+                $state['blog_folder_id'] = (int)$blogMgr->createFolder($uid, 'Blog C6');
+                $state['entry_id'] = $insertEntry($gallery, $uid, $shared, substr(md5('c6-g'), 0, 10), true);
                 $state['blog_entry_id'] = $insertEntry($blog, $uid, $shared, substr(md5('c6-b'), 0, 10), false);
+                $blogMgr->addEntryToFolder((int)$state['blog_folder_id'], $shared);
             })(),
         'C07' => (static function () use ($gallery, $mg, $uid, $insertEntry, &$state): void {
             $folderId = (int)$mg->createFolder($uid, 'Predelete');
@@ -203,7 +206,7 @@ if ($command === 'concurrency-run') {
 
     if (isset($db) && str_contains(strtolower((string)$db->type), 'sqlite')) {
         concurrency_configure_sqlite_connection($db);
-        $sqliteStatus = concurrency_probe_sqlite_database_file(getcwd() ?: '.');
+        $sqliteStatus = concurrency_sqlite_worker_status($db);
         $sqliteStatus['worker_configured'] = true;
         concurrency_close_sqlite_statements($db);
     }
@@ -286,9 +289,12 @@ if ($command === 'concurrency-run') {
                     $repo->begin();
                     $repo->lockShowcaseConfig($gallery);
                     global $db;
+                    $rollbackNow = str_contains(strtolower((string)$db->type), 'sqlite')
+                        ? (string)TIME_NOW
+                        : gmdate('Y-m-d H:i:s', TIME_NOW);
                     $db->update_query(
                         'myshowcase_folders',
-                        ['name' => 'Txn rollback probe', 'update_dateline' => TIME_NOW],
+                        ['name' => 'Txn rollback probe', 'update_dateline' => $rollbackNow],
                         "folder_id='{$state['folder_b']}'"
                     );
                     $repo->rollback();
@@ -506,6 +512,15 @@ if ($command === 'concurrency-verify') {
                 'c'
             );
             $fail('blog entry with explicit shared id preserved', $blogEntry === 1);
+            $blogMembership = (int)$db->fetch_field(
+                $db->simple_select(
+                    'myshowcase_folder_entries',
+                    'COUNT(folder_entry_id) AS c',
+                    "folder_id='{$state['blog_folder_id']}' AND entry_id='{$sharedId}'"
+                ),
+                'c'
+            );
+            $fail('blog folder membership for shared id preserved', $blogMembership === 1);
             $memberships = (int)$db->fetch_field(
                 $db->simple_select(
                     'myshowcase_folder_entries',

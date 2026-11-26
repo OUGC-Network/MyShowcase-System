@@ -186,17 +186,44 @@ function concurrency_probe_sqlite_database_file(string $boardCwd): array
     return ['journal_mode' => $journal, 'busy_timeout_ms' => $busy];
 }
 
+/** @return array{journal_mode: string, busy_timeout_ms: int} */
+function concurrency_sqlite_worker_status(object $db): array
+{
+    if (!isset($db->db)) {
+        throw new RuntimeException('SQLite worker database wrapper missing.');
+    }
+
+    $inner = $db->db;
+    $pdo = $inner instanceof PDO ? $inner : null;
+
+    if ($pdo === null && is_object($inner)) {
+        $property = new ReflectionProperty($inner::class, 'db');
+        $property->setAccessible(true);
+        $candidate = $property->getValue($inner);
+        $pdo = $candidate instanceof PDO ? $candidate : null;
+    }
+
+    if (!$pdo instanceof PDO) {
+        throw new RuntimeException('SQLite worker PDO missing.');
+    }
+
+    return [
+        'journal_mode' => (string)$pdo->query('PRAGMA journal_mode')->fetchColumn(),
+        'busy_timeout_ms' => (int)$pdo->query('PRAGMA busy_timeout')->fetchColumn(),
+    ];
+}
+
 function concurrency_assert_sqlite_worker_ready(object $db, string $boardCwd): void
 {
     concurrency_configure_sqlite_connection($db);
-    $status = concurrency_probe_sqlite_database_file($boardCwd);
+    $status = concurrency_sqlite_worker_status($db);
 
     if ($status['busy_timeout_ms'] < 1000) {
-        throw new RuntimeException('SQLite busy_timeout not configured (got ' . $status['busy_timeout_ms'] . ').');
+        throw new RuntimeException('SQLite busy_timeout not configured on worker connection (got ' . $status['busy_timeout_ms'] . ').');
     }
 
     if ($status['journal_mode'] !== '' && !str_contains(strtolower($status['journal_mode']), 'wal')) {
-        throw new RuntimeException('SQLite journal_mode is not WAL (got ' . $status['journal_mode'] . ').');
+        throw new RuntimeException('SQLite journal_mode is not WAL on worker connection (got ' . $status['journal_mode'] . ').');
     }
 }
 
