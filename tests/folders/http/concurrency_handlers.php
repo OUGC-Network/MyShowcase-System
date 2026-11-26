@@ -298,6 +298,16 @@ if ($command === 'concurrency-run') {
     concurrency_operation_barrier($statePath, $worker);
 
     $raceOrder = (string)($state['race_order'] ?? 'concurrent');
+    $runPhase = (string)($state['phase'] ?? 'a');
+
+  if ($raceOrder === 'contention_config_lock' && $worker === 1 && in_array($scenario, ['C08', 'C09'], true)) {
+        require_once __DIR__ . '/contention_folders_repository.php';
+        $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
+        $contentionRepo = new \MyShowcase\Tests\Folders\Http\ContentionFoldersRepository($db, $showcaseEntity, $statePath, $runPhase);
+        $foldersProperty = (new ReflectionClass(\MyShowcase\Service\FoldersManager::class))->getProperty('folders');
+        $foldersProperty->setAccessible(true);
+        $foldersProperty->setValue($mg, $contentionRepo);
+    }
 
     $outcome = [
         'worker' => $worker,
@@ -319,7 +329,7 @@ if ($command === 'concurrency-run') {
             concurrency_close_sqlite_statements($db);
         }
 
-        concurrency_account_race_wait($statePath, $worker, $raceOrder);
+        concurrency_account_race_wait($statePath, $worker, $raceOrder, $runPhase);
 
         $patch = match ($scenario) {
             'C01' => ['ok' => (int)$mg->createFolder($uid, 'Race ' . $worker) > 0, 'operation' => 'createFolder'],
@@ -367,10 +377,10 @@ if ($command === 'concurrency-run') {
                         $targetUid = (int)($user['uid'] ?? 0);
                     }
 
-                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress');
+                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress', $runPhase);
                     $handler = new UserDataHandler('delete');
                     $ok = (bool)$handler->delete_user([$targetUid], 1);
-                    concurrency_account_race_mark($statePath, 0, 'delete_done');
+                    concurrency_account_race_mark($statePath, 0, 'delete_done', $runPhase);
 
                     return [
                         'ok' => $ok,
@@ -382,9 +392,9 @@ if ($command === 'concurrency-run') {
                     ];
                 })()
                 : (static function () use ($mg, $uid, $statePath): array {
-                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress');
+                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress', $runPhase);
                     $folderId = (int)$mg->createFolder($uid, 'Race create');
-                    concurrency_account_race_mark($statePath, 1, 'folder_done');
+                    concurrency_account_race_mark($statePath, 1, 'folder_done', $runPhase);
 
                     return ['ok' => $folderId > 0, 'operation' => 'createFolder', 'folder_id' => $folderId];
                 })(),
@@ -394,10 +404,10 @@ if ($command === 'concurrency-run') {
                     global $db;
                     concurrency_configure_sqlite_connection($db);
                     $targetUid = (int)($state['race_uid'] ?? $state['uid'] ?? 0);
-                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress');
+                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress', $runPhase);
                     $handler = new UserDataHandler('delete');
                     $ok = (bool)$handler->delete_user([$targetUid], 1);
-                    concurrency_account_race_mark($statePath, 0, 'delete_done');
+                    concurrency_account_race_mark($statePath, 0, 'delete_done', $runPhase);
 
                     return [
                         'ok' => $ok,
@@ -409,9 +419,9 @@ if ($command === 'concurrency-run') {
                     ];
                 })()
                 : (static function () use ($mg, $state, $statePath): array {
-                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress');
+                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress', $runPhase);
                     $ok = $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']);
-                    concurrency_account_race_mark($statePath, 1, 'folder_done');
+                    concurrency_account_race_mark($statePath, 1, 'folder_done', $runPhase);
 
                     return ['ok' => $ok, 'operation' => 'addEntryToFolder'];
                 })(),
@@ -484,7 +494,7 @@ if ($command === 'concurrency-set-race') {
     $order = $argv[2] ?? 'concurrent';
     $statePath = $argv[3] ?? '';
 
-    if (!in_array($order, ['concurrent', 'delete_first', 'folder_first', 'overlap_delete_active', 'overlap_folder_active'], true)) {
+    if (!in_array($order, ['concurrent', 'delete_first', 'folder_first', 'overlap_delete_active', 'overlap_folder_active', 'contention_config_lock'], true)) {
         fwrite(STDERR, "unsupported race order\n");
         exit(2);
     }
@@ -492,9 +502,10 @@ if ($command === 'concurrency-set-race') {
     $state = concurrency_read_state($statePath);
     $state['race_order'] = $order;
     concurrency_write_state($statePath, $state);
-    $gate = concurrency_race_gate_load($statePath);
-    $gate['race_order'] = $order;
-    concurrency_race_gate_store($statePath, $gate);
+    $phase = (string)($state['phase'] ?? 'a');
+    concurrency_race_gate_mutate($statePath, $phase, static function (array &$gate) use ($order): void {
+        $gate['race_order'] = $order;
+    });
     echo json_encode(['ok' => true, 'race_order' => $order], JSON_UNESCAPED_SLASHES) . "\n";
     exit(0);
 }
@@ -570,16 +581,14 @@ if ($command === 'concurrency-verify') {
             'c'
         );
         $fail('phase a no folders for deleted uid', $owned === 0);
-        $phaseAOrphans = (int)$db->fetch_field(
-            $db->simple_select(
-                'myshowcase_folder_entries',
-                'COUNT(folder_entry_id) AS c',
-                "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE user_id='{$phaseAUid}')"
-            ),
-            'c'
-        );
-        $fail('phase a orphan memberships absent', $phaseAOrphans === 0);
+        $phaseADangling = concurrency_count_dangling_folder_memberships($db, $phaseAUid);
+        $fail('phase a no dangling folder memberships', $phaseADangling === 0);
         $fail('phase a competing create does not survive', !(bool)$phaseA[1]['ok'] || $owned === 0);
+        if (($state['race_order'] ?? '') === 'contention_config_lock') {
+            $gate = concurrency_race_gate_load($statePath, 'a');
+            $fail('contention phase a config lock held', !empty($gate['config_lock_held']));
+            $fail('contention phase a competitor dispatched under lock', !empty($gate['competitor_dispatched']));
+        }
         echo json_encode(['scenario' => $scenario, 'phase' => 'a', 'ok' => $ok, 'checks' => $checks, 'workers' => $phaseA], JSON_UNESCAPED_SLASHES) . "\n";
         exit($ok ? 0 : 1);
     }
@@ -603,6 +612,16 @@ if ($command === 'concurrency-verify') {
     $fail('worker0 structured output', isset($w0['worker'], $w0['scenario'], $w0['ok']));
     $fail('worker1 structured output', isset($w1['worker'], $w1['scenario'], $w1['ok']));
     $fail('worker subprocess errors empty', ($w0['error'] ?? '') === '' && ($w1['error'] ?? '') === '');
+
+    if (($state['race_order'] ?? '') === 'contention_config_lock' && in_array($scenario, ['C08', 'C09'], true)) {
+        $gatePhase = $verifyPhase === 'full' ? (string)($state['phase'] ?? 'a') : $verifyPhase;
+        $gate = concurrency_race_gate_load($statePath, $gatePhase);
+        $fail('contention transaction acquired on folder connection', !empty($gate['transaction_acquired']));
+        $fail('contention showcase config lock recorded', !empty($gate['config_lock_held']));
+        $fail('folder settings readable after config lock', !empty($gate['settings_read_after_config_lock']));
+        $fail('competitor delete dispatched while lock held', !empty($gate['competitor_dispatched']));
+        $fail('lock hold released before folder operation finished', !empty($gate['lock_hold_release']));
+    }
 
     match ($scenario) {
         'C01' => (static function () use ($db, $gallery, $uid, $w0, $w1, $fail): void {

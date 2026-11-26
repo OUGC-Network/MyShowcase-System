@@ -279,10 +279,17 @@ function concurrency_attach_exception(array &$outcome, Throwable $exception, obj
     }
 }
 
-/** @return array<string, mixed> */
-function concurrency_race_gate_load(string $statePath): array
+function concurrency_race_gate_file(string $statePath, string $phase): string
 {
-    $gate = concurrency_state_dir($statePath) . '/account-race-gate.json';
+    $normalized = $phase === '' || $phase === 'full' ? 'a' : $phase;
+
+    return concurrency_state_dir($statePath) . '/account-race-gate-' . $normalized . '.json';
+}
+
+/** @return array<string, mixed> */
+function concurrency_race_gate_load(string $statePath, string $phase = 'a'): array
+{
+    $gate = concurrency_race_gate_file($statePath, $phase);
 
     if (!is_file($gate)) {
         return [];
@@ -293,25 +300,106 @@ function concurrency_race_gate_load(string $statePath): array
     return is_array($decoded) ? $decoded : [];
 }
 
-/** @param array<string, mixed> $data */
-function concurrency_race_gate_store(string $statePath, array $data): void
+/**
+ * @param callable(array<string, mixed>):void $mutator
+ */
+function concurrency_race_gate_mutate(string $statePath, string $phase, callable $mutator): array
 {
-    $gate = concurrency_state_dir($statePath) . '/account-race-gate.json';
-    file_put_contents($gate, json_encode($data, JSON_UNESCAPED_SLASHES));
+    $gate = concurrency_race_gate_file($statePath, $phase);
+    $handle = fopen($gate, 'c+');
+
+    if ($handle === false) {
+        throw new RuntimeException('Cannot open account race gate file.');
+    }
+
+    if (!flock($handle, LOCK_EX)) {
+        fclose($handle);
+        throw new RuntimeException('Cannot lock account race gate file.');
+    }
+
+    $raw = stream_get_contents($handle);
+    $data = is_string($raw) && $raw !== '' ? (json_decode($raw, true) ?: []) : [];
+    $mutator($data);
+    ftruncate($handle, 0);
+    rewind($handle);
+    fwrite($handle, json_encode($data, JSON_UNESCAPED_SLASHES));
+    fflush($handle);
+    flock($handle, LOCK_UN);
+    fclose($handle);
+
+    return $data;
+}
+
+/** @param array<string, mixed> $data */
+function concurrency_race_gate_store(string $statePath, array $data, string $phase = 'a'): void
+{
+    concurrency_race_gate_mutate($statePath, $phase, static function (array &$gate) use ($data): void {
+        $gate = $data;
+    });
 }
 
 /** @param array<string, mixed> $event */
-function concurrency_race_log_event(string $statePath, array $event): void
+function concurrency_race_log_event(string $statePath, array $event, string $phase = 'a'): void
 {
-    $path = concurrency_state_dir($statePath) . '/race-events.jsonl';
+    $normalized = $phase === '' || $phase === 'full' ? 'a' : $phase;
+    $path = concurrency_state_dir($statePath) . '/race-events-' . $normalized . '.jsonl';
     $event['ts'] = microtime(true);
+    $event['phase'] = $normalized;
     file_put_contents($path, json_encode($event, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
+function concurrency_contention_log(string $statePath, string $phase, string $event, array $extra = []): void
+{
+    concurrency_race_log_event($statePath, array_merge(['event' => $event, 'kind' => 'lock_contention'], $extra), $phase);
+}
+
+function concurrency_contention_signal_config_lock_held(
+    string $statePath,
+    string $phase,
+    int $showcaseId,
+    bool $settingsReadable,
+): void {
+    concurrency_race_gate_mutate($statePath, $phase, static function (array &$data) use ($showcaseId, $settingsReadable): void {
+        $data['transaction_acquired'] = true;
+        $data['config_lock_held'] = true;
+        $data['settings_read_after_config_lock'] = $settingsReadable;
+        $data['showcase_id'] = $showcaseId;
+    });
+    concurrency_contention_log($statePath, $phase, 'transaction_acquired', ['showcase_id' => $showcaseId]);
+    concurrency_contention_log($statePath, $phase, 'showcase_config_lock_acquired', [
+        'showcase_id' => $showcaseId,
+        'owns_transaction' => true,
+        'settings_readable' => $settingsReadable,
+    ]);
+}
+
+function concurrency_contention_hold_until_competitor_dispatch(string $statePath, string $phase): void
+{
+    $deadline = microtime(true) + 60.0;
+
+    while (microtime(true) < $deadline) {
+        $data = concurrency_race_gate_load($statePath, $phase);
+
+        if (!empty($data['competitor_dispatched'])) {
+            concurrency_contention_log($statePath, $phase, 'competitor_dispatched_while_config_lock_held');
+            concurrency_race_gate_mutate($statePath, $phase, static function (array &$gate): void {
+                $gate['lock_hold_release'] = true;
+            });
+            concurrency_contention_log($statePath, $phase, 'config_lock_hold_released_continuing');
+
+            return;
+        }
+
+        usleep(2000);
+    }
+
+    throw new RuntimeException('Config lock hold timed out before competing account operation dispatched.');
+}
+
 /**
- * @param 'concurrent'|'delete_first'|'folder_first'|'overlap_delete_active'|'overlap_folder_active' $order
+ * @param 'concurrent'|'delete_first'|'folder_first'|'overlap_delete_active'|'overlap_folder_active'|'contention_config_lock' $order
  */
-function concurrency_account_race_wait(string $statePath, int $worker, string $order): void
+function concurrency_account_race_wait(string $statePath, int $worker, string $order, string $phase = 'a'): void
 {
     if ($order === '' || $order === 'concurrent') {
         return;
@@ -322,6 +410,7 @@ function concurrency_account_race_wait(string $statePath, int $worker, string $o
         $order === 'folder_first' && $worker === 0 => true,
         $order === 'overlap_delete_active' && $worker === 1 => true,
         $order === 'overlap_folder_active' && $worker === 0 => true,
+        $order === 'contention_config_lock' && $worker === 0 => true,
         default => false,
     };
 
@@ -332,28 +421,38 @@ function concurrency_account_race_wait(string $statePath, int $worker, string $o
     $deadline = time() + 60;
 
     while (time() <= $deadline) {
-        $data = concurrency_race_gate_load($statePath);
+        $data = concurrency_race_gate_load($statePath, $phase);
 
         if ($order === 'delete_first' && $worker === 1 && !empty($data['delete_done'])) {
-            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'delete_done']);
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'delete_done'], $phase);
 
             return;
         }
 
         if ($order === 'folder_first' && $worker === 0 && !empty($data['folder_done'])) {
-            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'folder_done']);
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'folder_done'], $phase);
 
             return;
         }
 
         if ($order === 'overlap_delete_active' && $worker === 1 && !empty($data['delete_in_progress']) && empty($data['delete_done'])) {
-            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_delete_active', 'order' => $order]);
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_delete_active', 'order' => $order], $phase);
 
             return;
         }
 
         if ($order === 'overlap_folder_active' && $worker === 0 && !empty($data['folder_in_progress']) && empty($data['folder_done'])) {
-            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_folder_active', 'order' => $order]);
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_folder_active', 'order' => $order], $phase);
+
+            return;
+        }
+
+        if ($order === 'contention_config_lock' && $worker === 0 && !empty($data['config_lock_held'])) {
+            concurrency_race_gate_mutate($statePath, $phase, static function (array &$gate) use ($worker): void {
+                $gate['competitor_dispatched'] = true;
+                $gate['competitor_worker'] = $worker;
+            });
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'competitor_dispatched_after_config_lock', 'order' => $order], $phase);
 
             return;
         }
@@ -365,20 +464,18 @@ function concurrency_account_race_wait(string $statePath, int $worker, string $o
 }
 
 /** @param non-empty-string $mark */
-function concurrency_account_race_mark(string $statePath, int $worker, string $mark): void
+function concurrency_account_race_mark(string $statePath, int $worker, string $mark, string $phase = 'a'): void
 {
-    $data = concurrency_race_gate_load($statePath);
-
-    match ($mark) {
-        'delete_in_progress' => $data['delete_in_progress'] = true,
-        'delete_done' => $data['delete_done'] = true,
-        'folder_in_progress' => $data['folder_in_progress'] = true,
-        'folder_done' => $data['folder_done'] = true,
-        default => null,
-    };
-
-    concurrency_race_gate_store($statePath, $data);
-    concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => $mark, 'order' => (string)($data['race_order'] ?? '')]);
+    $data = concurrency_race_gate_mutate($statePath, $phase, static function (array &$gate) use ($mark): void {
+        match ($mark) {
+            'delete_in_progress' => $gate['delete_in_progress'] = true,
+            'delete_done' => $gate['delete_done'] = true,
+            'folder_in_progress' => $gate['folder_in_progress'] = true,
+            'folder_done' => $gate['folder_done'] = true,
+            default => null,
+        };
+    });
+    concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => $mark, 'order' => (string)($data['race_order'] ?? '')], $phase);
 }
 
 /**
@@ -500,9 +597,11 @@ function concurrency_reset_worker_outcomes(string $statePath): void
         unlink($sync);
     }
 
-    $race = $dir . '/account-race-gate.json';
-
-    if (is_file($race)) {
+    foreach (glob($dir . '/account-race-gate-*.json') ?: [] as $race) {
         unlink($race);
+    }
+
+    foreach (glob($dir . '/race-events-*.jsonl') ?: [] as $events) {
+        unlink($events);
     }
 }

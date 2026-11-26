@@ -4,6 +4,7 @@
     python3 tests/folders/http/concurrency.py --engine sqlite|mysql|pgsql --mybb DIR --scratch DIR [--port N] [--scenario C01]
 """
 import argparse
+import glob
 import json
 import multiprocessing
 import os
@@ -411,15 +412,21 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
     result['workers'].extend(outcomes)
     result['worker_records'].extend(worker_records)
     result['diagnostics'].extend(diagnostics)
-    race_events_path = os.path.join(os.path.dirname(state_path), 'concurrency', 'race-events.jsonl')
-    if os.path.isfile(race_events_path):
-        result['race_events'] = race_events_path
-        with open(race_events_path, encoding='utf-8') as race_handle:
-            result['race_event_records'] = [json.loads(line) for line in race_handle if line.strip()]
-    gate_path = os.path.join(os.path.dirname(state_path), 'concurrency', 'account-race-gate.json')
-    if os.path.isfile(gate_path):
-        with open(gate_path, encoding='utf-8') as gate_handle:
-            result['race_gate_final'] = json.load(gate_handle)
+    concurrency_dir = os.path.join(os.path.dirname(state_path), 'concurrency')
+    event_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'race-events-*.jsonl')))
+    if event_paths:
+        result['race_events'] = event_paths
+        records: list[dict] = []
+        for event_path in event_paths:
+            with open(event_path, encoding='utf-8') as race_handle:
+                records.extend(json.loads(line) for line in race_handle if line.strip())
+        result['race_event_records'] = records
+    gate_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'account-race-gate-*.json')))
+    if gate_paths:
+        result['race_gate_final'] = {}
+        for gate_path in gate_paths:
+            with open(gate_path, encoding='utf-8') as gate_handle:
+                result['race_gate_final'][os.path.basename(gate_path)] = json.load(gate_handle)
 
     if worker_error:
         snap = subprocess.run(
@@ -511,7 +518,14 @@ def main():
     p.add_argument(
         '--race-order',
         default='concurrent',
-        choices=['concurrent', 'delete_first', 'folder_first', 'overlap_delete_active', 'overlap_folder_active'],
+        choices=[
+            'concurrent',
+            'delete_first',
+            'folder_first',
+            'overlap_delete_active',
+            'overlap_folder_active',
+            'contention_config_lock',
+        ],
     )
     a = p.parse_args()
     if not a.mybb or not os.path.isdir(a.mybb):
