@@ -365,7 +365,7 @@ if ($command === 'concurrency-run') {
                 ? ['ok' => showcaseDelete($gallery), 'operation' => 'showcaseDelete']
                 : ['ok' => (int)$mg->createFolder($uid, 'Late folder') > 0, 'operation' => 'createFolder'],
             'C08' => $worker === 0
-                ? (static function () use ($state, $statePath): array {
+                ? (static function () use ($state, $statePath, $runPhase): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     global $db;
                     concurrency_configure_sqlite_connection($db);
@@ -391,7 +391,7 @@ if ($command === 'concurrency-run') {
                         'post_op_db' => concurrency_contention_db_snapshot($db, $targetUid, (int)($state['gallery'] ?? 0)),
                     ];
                 })()
-                : (static function () use ($mg, $uid, $statePath): array {
+                : (static function () use ($mg, $uid, $statePath, $runPhase): array {
                     concurrency_account_race_mark($statePath, 1, 'folder_in_progress', $runPhase);
                     $folderId = (int)$mg->createFolder($uid, 'Race create');
                     concurrency_account_race_mark($statePath, 1, 'folder_done', $runPhase);
@@ -399,7 +399,7 @@ if ($command === 'concurrency-run') {
                     return ['ok' => $folderId > 0, 'operation' => 'createFolder', 'folder_id' => $folderId];
                 })(),
             'C09' => $worker === 0
-                ? (static function () use ($state, $statePath): array {
+                ? (static function () use ($state, $statePath, $runPhase): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     global $db;
                     concurrency_configure_sqlite_connection($db);
@@ -418,7 +418,7 @@ if ($command === 'concurrency-run') {
                         'post_op_db' => concurrency_contention_db_snapshot($db, $targetUid, (int)($state['gallery'] ?? 0)),
                     ];
                 })()
-                : (static function () use ($mg, $state, $statePath): array {
+                : (static function () use ($mg, $state, $statePath, $runPhase): array {
                     concurrency_account_race_mark($statePath, 1, 'folder_in_progress', $runPhase);
                     $ok = $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']);
                     concurrency_account_race_mark($statePath, 1, 'folder_done', $runPhase);

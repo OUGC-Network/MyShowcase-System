@@ -37,7 +37,7 @@ MANDATORY_VERIFIER_CHECKS: dict[tuple[str, str], list[str]] = {
     ('C05', 'full'): ['underlying entry preserved', 'folder row removed'],
     ('C06', 'full'): ['c06 setup had no gallery race membership', 'blog folder membership for shared id preserved'],
     ('C07', 'full'): ['predelete entry has no orphan memberships globally', 'data table dropped'],
-    ('C08', 'a'): ['phase a original uid absent after delete', 'phase a orphan memberships absent'],
+    ('C08', 'a'): ['phase a original uid absent after delete', 'phase a no dangling folder memberships'],
     ('C08', 'full'): ['phase b account identity distinct from phase a', 'phase b deleted uid absent by uid'],
     ('C09', 'full'): ['deleted uid absent by uid', 'control membership preserved'],
     ('C10', 'full'): ['worker0 staged changed value before rollback', 'folder_b subsequent mutation persisted'],
