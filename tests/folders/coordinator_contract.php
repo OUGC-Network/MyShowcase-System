@@ -64,5 +64,51 @@ try {
 $check($indeterminateRefused, 'coordinator refuses acquisition before start when state is indeterminate');
 $check(!$repository->ownsTransaction(), 'coordinator did not register ownership after indeterminate refusal');
 
+$mysqliPort = getenv('MYSQL_PORT') ?: '3307';
+$mysqliHost = getenv('MYSQL_HOST') ?: '127.0.0.1';
+$mysqliUser = getenv('MYSQL_USER') ?: 'root';
+
+if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('mysqli')) {
+    $mysqli = @new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', '', (int)$mysqliPort);
+
+    if (!$mysqli->connect_errno) {
+        $wrap = (object)['write_link' => $mysqli];
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_IDLE,
+            'mysqli transaction probe reports idle when no transaction'
+        );
+        $mysqli->begin_transaction();
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_ACTIVE,
+            'mysqli transaction probe reports active inside transaction'
+        );
+        $mysqli->rollback();
+        $mysqli->close();
+    }
+}
+
+$pgsqlPort = getenv('PGPORT') ?: '5433';
+$pgsqlHost = getenv('PGHOST') ?: '127.0.0.1';
+$pgsqlUser = getenv('PGUSER') ?: 'omarpg';
+
+if ($pgsqlHost === '127.0.0.1' && $pgsqlPort === '5433' && function_exists('pg_connect')) {
+    $pg = @pg_connect("host={$pgsqlHost} port={$pgsqlPort} dbname=postgres user={$pgsqlUser}");
+
+    if ($pg !== false) {
+        $wrap = (object)['write_link' => $pg];
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_IDLE,
+            'pgsql pg_transaction_status reports idle when no transaction'
+        );
+        @pg_query($pg, 'BEGIN');
+        $check(
+            FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_ACTIVE,
+            'pgsql pg_transaction_status reports active inside transaction'
+        );
+        @pg_query($pg, 'ROLLBACK');
+        @pg_close($pg);
+    }
+}
+
 echo json_encode(['passes' => $passes, 'failures' => $failures], JSON_UNESCAPED_SLASHES) . "\n";
 exit($failures === [] ? 0 : 1);

@@ -30,7 +30,14 @@ def clear_admin_lockout(board_dir: str) -> None:
     run_php(script, [], board_dir, check=True)
 
 
-def activate_with_retry(harness_board, ctx, attempts: int = 8):
+def resolve_cli_db_engine(engine: str, db_driver: str = '') -> str:
+    if db_driver:
+        return db_driver
+
+    return {'sqlite': 'sqlite', 'mysql': 'mysql', 'pgsql': 'pgsql'}[engine]
+
+
+def activate_with_retry(harness_board, ctx, attempts: int = 12):
     import time
 
     last = None

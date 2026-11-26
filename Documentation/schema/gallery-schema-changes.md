@@ -447,30 +447,40 @@ Multiple-membership limits apply **per folder owner** within one showcase: an en
 the same user only when `folders_multiple_membership` allows it.
 
 Batch 1 domain mutations run inside a single outer SQL transaction per call. An internal
-`FolderConnectionTransactionCoordinator` (not public API) binds ownership to the physical PDO connection MyBB uses for
-writes (`write_link` on MySQL/PostgreSQL PDO drivers, the inner PDO behind SQLite's `dbpdoEngine` wrapper), not to a
-single `FoldersRepository` instance. The registry stores the acquiring repository object identity (not recycled
-`spl_object_id` values). At most one folder-owned transaction may be active per connection; only that repository may
-`COMMIT` or `ROLLBACK`. Nested `begin()` on the same repository is refused. A second repository on the same connection is
-refused before any conflicting `START TRANSACTION` / `BEGIN`. Externally opened transactions are detected with
-`PDO::inTransaction()` when a write PDO is available; otherwise the state is **indeterminate** and acquisition fails
-closed. Legacy `DB_MySQLi` / `DB_PgSQL` handles without an observable PDO write surface are treated as indeterminate, not
-idle. `COMMIT` / `ROLLBACK` clear ownership only after the driver reports a non-active transaction; failed or ambiguous
-release marks the connection unusable for further folder mutations. This is connection ownership only; cross-connection
-ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row locks, and user-row locks.
-`FoldersManager` propagates acquisition failures as exceptions and rolls back on errors after a write. Supported MyBB
-configurations include `DB_SQLite`, `MysqlPdoDbDriver`, `PostgresPdoDbDriver`, `DB_MySQLi`, and `DB_PgSQL`
-(`inc/init.php` engine match). Transaction observation uses the write `PDO` when present (`write_link`, or the inner
-PDO behind SQLite's `dbpdoEngine` wrapper). Non-PDO handles are **indeterminate** and fail closed.
+`FolderConnectionTransactionCoordinator` (not public API) binds ownership to the physical write connection MyBB uses
+(PDO on `write_link` for PDO drivers, inner PDO behind SQLite's `dbpdoEngine` wrapper, native `mysqli` on `DB_MySQLi`, and
+legacy PostgreSQL on `DB_PgSQL`'s `PgSql\Connection`), not to a single `FoldersRepository` instance. The registry stores
+the acquiring repository object identity (not recycled `spl_object_id` values). At most one folder-owned transaction may be
+active per connection; only that repository may `COMMIT` or `ROLLBACK`. Nested `begin()` on the same repository is refused.
+A second repository on the same connection is refused before any conflicting `START TRANSACTION` / `BEGIN`. Externally
+opened transactions are detected with the mechanisms below; **indeterminate** state fails closed. `COMMIT` / `ROLLBACK`
+clear ownership only after the driver reports a non-active transaction; when start or release cannot be confirmed the
+repository attempts a safe `ROLLBACK` before surfacing failure. Failed release on a recoverable folder-owned transaction
+triggers owner recovery `ROLLBACK` before marking the connection unusable. This is connection ownership only; cross-connection
+ordering still relies on `BEGIN IMMEDIATE` (SQLite), showcase configuration row locks, and user-row locks. `FoldersManager`
+propagates acquisition failures as exceptions and rolls back on errors after a write.
+
+MyBB selectable drivers (`inc/src/Maintenance/functions_db.php`, `inc/init.php` `match`) map `sqlite` → `DB_SQLite`,
+`mysql_pdo` → `MysqlPdoDbDriver`, `pgsql_pdo` → `PostgresPdoDbDriver`, `mysqli` → `DB_MySQLi`, and `pgsql` → `DB_PgSQL`.
+`bin/cli install` with `getAvailableDatabaseDriversData(false)` offers PDO-first engines (`mysql` / `pgsql` / `sqlite`);
+legacy `mysqli` and `pgsql` remain valid configured types. Transaction observation: write `PDO` + `PDO::inTransaction()`;
+`mysqli` SAVEPOINT/RELEASE pair on `write_link` (RELEASE success ⇒ active transaction); `pg_transaction_status()` on
+`PgSql\Connection` or legacy pgsql link resources. Unrecognized write surfaces remain **indeterminate**.
+
+| Config / CLI engine | MyBB driver class | Verified R11 (scratch) | Transaction-state mechanism |
+|---|---|---|---|
+| `sqlite` | `DB_SQLite` | yes (SQLite temp board) | Inner PDO + `PDO::inTransaction()`; `BEGIN IMMEDIATE` lock |
+| `mysql` (PDO install) | `MysqlPdoDbDriver` | yes | Write PDO + `PDO::inTransaction()` |
+| `pgsql` (PDO install) | `PostgresPdoDbDriver` | yes | Write PDO + `PDO::inTransaction()` |
+| `mysqli` | `DB_MySQLi` | coordinator contract only | SAVEPOINT/RELEASE on write `mysqli` (full-board R11 unverified — CLI default is PDO) |
+| `pgsql` (legacy ext) | `DB_PgSQL` | coordinator contract only | `pg_transaction_status()` on `PgSql\Connection` (full-board R11 unverified) |
 
 On SQLite, successful `BEGIN IMMEDIATE` acceptance is verified when the driver does not reject the start statement.
-MySQL and PostgreSQL folder acquisition additionally requires `PDO::inTransaction()` after the start statement.
-Conflicting external transactions are refused when `PDO::inTransaction()` is true before acquisition, or when SQLite
-rejects a second `BEGIN IMMEDIATE` on the same connection. `COMMIT`/`ROLLBACK` release ownership only after an idle
-post-state is confirmed; a failed release while the folder still owns an active transaction preserves ownership for
-rollback. Unrecoverable or indeterminate release marks the connection unusable for further folder mutations.
-No production test hooks are used; R11 automatic rollback exercises `createFolder()` refusal after the real
-showcase-configuration lock write inside `withShowcaseLock()`.
+MySQL and PostgreSQL PDO acquisition additionally requires an active transaction state after the start statement; failed
+confirmation rolls back an unconfirmed start. Conflicting external transactions are refused when state is active before
+acquisition, or when SQLite rejects a second `BEGIN IMMEDIATE` on the same connection. No production test hooks are used;
+R11 automatic rollback includes manager `reorderFolders()` with a test-only `FoldersRepository` subclass (fixture only)
+and `createFolder()` refusal after the showcase-configuration lock write inside `withShowcaseLock()`.
 The showcase configuration row is locked with a no-op `UPDATE` on every engine (SQLite `BEGIN IMMEDIATE`, MySQL InnoDB
 row lock, PostgreSQL row lock). Callbacks that return `false` roll back; partial folder or membership reorders are not left
 applied. Lifecycle cleanup uses the same lock boundary (`deleteForEntryWithShowcaseLock`, `deleteForShowcaseWithLock`,

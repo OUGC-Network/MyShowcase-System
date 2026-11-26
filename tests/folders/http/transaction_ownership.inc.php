@@ -5,8 +5,12 @@ declare(strict_types=1);
 use MyShowcase\Enum\FolderVisibilities;
 use MyShowcase\Repository\FolderConnectionTransactionCoordinator;
 use MyShowcase\Repository\FoldersRepository;
+use MyShowcase\Service\FoldersManager;
 use MyShowcase\Service\SchemaManager;
+use MyShowcase\Tests\Folders\Http\R11AbortingFoldersRepository;
 use MyShowcase\Util\BuildShowcase;
+
+require_once __DIR__ . '/r11_folders_repository.php';
 
 /**
  * Connection-level folder transaction ownership (R11, T5-D50 A).
@@ -114,6 +118,16 @@ $folderDescriptionIndependent = static function (int $folderId) use ($independen
     return is_array($row) ? (string)($row['description'] ?? '') : null;
 };
 
+$folderDisplayOrderIndependent = static function (int $folderId) use ($independentPdo, $db): ?int {
+    $pdo = $independentPdo();
+    $table = $db->table_prefix . 'myshowcase_folders';
+    $stmt = $pdo->prepare("SELECT display_order FROM {$table} WHERE folder_id = ?");
+    $stmt->execute([$folderId]);
+    $row = $stmt->fetch(PDO::FETCH_ASSOC);
+
+    return is_array($row) ? (int)($row['display_order'] ?? -1) : null;
+};
+
 $stagingAbsentIndependent = static function (int $folderId, string $stagingValue) use ($independentPdo, $db): bool {
     $pdo = $independentPdo();
     $table = $db->table_prefix . 'myshowcase_folders';
@@ -141,6 +155,8 @@ $connectionTxnActive = static function () use ($db): ?bool {
 
 $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
 $primaryRepo = $mg->foldersRepository();
+$dbDriverClass = $db::class;
+$check($dbDriverClass !== '', 'r11 runtime db driver ' . $dbDriverClass);
 $sentinelFolder = (int)$mg->createFolder($memberUid, 'Txn sentinel base', '', FolderVisibilities::Public);
 $check($sentinelFolder > 0, 'r11 sentinel folder created');
 
@@ -216,8 +232,6 @@ $db->update_query(
     "folder_id='{$sentinelFolder}'"
 );
 $db->write_query($outerBeginSql());
-$db->update_query('myshowcase_folders', ['description' => 'C1 staging'], "folder_id='{$sentinelFolder}'");
-$check($stagingAbsentIndependent($sentinelFolder, 'C1 staging'), 'r11 C1 staged description not committed independently');
 $folderRefused = false;
 
 try {
@@ -235,6 +249,8 @@ $check($folderRefused, 'r11 C1 folder operation refused under empty external tra
 $check($exists === 0, 'r11 C1 folder mutation did not occur');
 $check(!FolderConnectionTransactionCoordinator::folderOwnsConnection($db, $primaryRepo), 'r11 C1 coordinator did not claim external transaction');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C1 sentinel name not committed independently during external transaction');
+$db->update_query('myshowcase_folders', ['description' => 'C1 staging'], "folder_id='{$sentinelFolder}'");
+$check($stagingAbsentIndependent($sentinelFolder, 'C1 staging'), 'r11 C1 staged description not committed independently');
 $uncommittedC1 = (string)$db->fetch_field(
     $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
     'description'
@@ -281,6 +297,7 @@ $check($stagingAbsentIndependent($sentinelFolder, 'C2 follow-up'), 'r11 C2 follo
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 follow-up not committed independently before rollback');
 $db->write_query('ROLLBACK');
 $check($folderNameIndependent($sentinelFolder) === $baselineName, 'r11 C2 external rollback removed sentinel (independent)');
+$check($folderDescriptionIndependent($sentinelFolder) === $baselineDescription, 'r11 C2 external rollback restored description independently');
 
 // R11-C3 — external owner commits after folder refusal
 $db->write_query($outerBeginSql());
@@ -380,6 +397,37 @@ $independentConfig = static function () use ($independentPdo, $db, $gallery): st
 $check($independentConfig() === $beforeConfig, 'r11 D auto showcase config unchanged independently');
 $check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D auto', 'ok', FolderVisibilities::Public), 'r11 D auto subsequent mutation succeeds');
 
+// R11-D auto reorder — manager rollback after first reorder write without manual rollback
+$folderReorderB = (int)$mg->createFolder($memberUid, 'R11 D reorder B', '', FolderVisibilities::Public);
+$check($folderReorderB > 0, 'r11 D reorder second folder created');
+$db->update_query('myshowcase_folders', ['display_order' => 1], "folder_id='{$sentinelFolder}'");
+$db->update_query('myshowcase_folders', ['display_order' => 5], "folder_id='{$folderReorderB}'");
+$orderA = (int)$folderDisplayOrderIndependent($sentinelFolder);
+$orderB = (int)$folderDisplayOrderIndependent($folderReorderB);
+$check($orderA !== $orderB, 'r11 D reorder folders have distinct starting display_order');
+$abortRepo = new R11AbortingFoldersRepository($db, $showcaseEntity);
+$abortRepo->enableReorderAbortOnSecondWrite();
+$foldersProperty = (new ReflectionClass(FoldersManager::class))->getProperty('folders');
+$foldersProperty->setAccessible(true);
+$foldersProperty->setValue($mg, $abortRepo);
+$reorderThrew = false;
+
+try {
+    $reorderOk = $mg->reorderFolders([$folderReorderB, $sentinelFolder], $memberUid);
+    $reorderThrew = $reorderOk === false;
+} catch (Throwable) {
+    $reorderThrew = true;
+}
+
+$check($abortRepo->reorderWritesApplied() === 1, 'r11 D reorder first write applied before controlled failure');
+
+$foldersProperty->setValue($mg, new FoldersRepository($db, $showcaseEntity));
+$check($reorderThrew, 'r11 D reorder manager path failed after first write');
+$check(!FolderConnectionTransactionCoordinator::connectionHasFolderOwner($db), 'r11 D reorder ownership released after failure');
+$check($folderDisplayOrderIndependent($sentinelFolder) === $orderA, 'r11 D reorder first display_order restored independently');
+$check($folderDisplayOrderIndependent($folderReorderB) === $orderB, 'r11 D reorder second display_order restored independently');
+$check($mg->updateFolderMetadata($sentinelFolder, $memberUid, 'After D reorder', 'ok', FolderVisibilities::Public), 'r11 D reorder subsequent mutation succeeds');
+
 // R11-E — successful commit and reuse
 $db->update_query('myshowcase_folders', ['name' => $baselineName], "folder_id='{$sentinelFolder}'");
 $repoE = $mg->foldersRepository();
@@ -408,6 +456,11 @@ $check(
 );
 
 // R11-F — owner enforcement and post-refusal connection state
+$db->update_query(
+    'myshowcase_folders',
+    ['name' => $baselineName, 'description' => $baselineDescription],
+    "folder_id='{$sentinelFolder}'"
+);
 $ownerRepo = new FoldersRepository($db, $showcaseEntity);
 $intruderRepo = new FoldersRepository($db, $showcaseEntity);
 $ownerRepo->begin();
@@ -445,4 +498,12 @@ try {
 }
 
 $check($externalStillBlocks, 'r11 F external transaction still blocks folder acquisition');
+$db->update_query('myshowcase_folders', ['description' => 'R11-F external follow-up'], "folder_id='{$sentinelFolder}'");
+$externalFollowUp = (string)$db->fetch_field(
+    $db->simple_select('myshowcase_folders', 'description', "folder_id='{$sentinelFolder}'"),
+    'description'
+);
+$check($externalFollowUp === 'R11-F external follow-up', 'r11 F external owner retained write after folder refusal');
+$check($stagingAbsentIndependent($sentinelFolder, 'R11-F external follow-up'), 'r11 F external follow-up not committed independently before release');
 $db->write_query('ROLLBACK');
+$check($folderDescriptionIndependent($sentinelFolder) === $baselineDescription, 'r11 F external owner released transaction and restored description');

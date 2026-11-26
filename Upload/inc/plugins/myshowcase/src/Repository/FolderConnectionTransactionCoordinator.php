@@ -10,7 +10,9 @@ use DB_SQLite;
 use dbpdoEngine;
 use MysqlPdoDbDriver;
 use PostgresPdoDbDriver;
+use mysqli;
 use PDO;
+use PgSql\Connection as PgSqlConnection;
 use ReflectionProperty;
 use RuntimeException;
 use WeakMap;
@@ -24,6 +26,8 @@ final class FolderConnectionTransactionCoordinator
     public const STATE_IDLE = 'idle';
     public const STATE_ACTIVE = 'active';
     public const STATE_UNKNOWN = 'indeterminate';
+
+    private const MYSQLI_SAVEPOINT_PROBE = 'msc_folder_txn_probe';
 
     /** @var WeakMap<object, FoldersRepository>|null */
     private static ?WeakMap $folderOwners = null;
@@ -58,6 +62,18 @@ final class FolderConnectionTransactionCoordinator
 
         if ($pdo instanceof PDO) {
             return $pdo;
+        }
+
+        $mysqli = self::resolveMysqli($database);
+
+        if ($mysqli instanceof mysqli) {
+            return $mysqli;
+        }
+
+        $pgsql = self::resolvePgsqlResource($database);
+
+        if ($pgsql !== null) {
+            return $pgsql;
         }
 
         if (property_exists($database, 'write_link') && is_object($database->write_link)) {
@@ -156,6 +172,18 @@ final class FolderConnectionTransactionCoordinator
             }
         }
 
+        $mysqli = self::resolveMysqli($database);
+
+        if ($mysqli instanceof mysqli) {
+            return self::mysqliTransactionState($mysqli);
+        }
+
+        $pgsql = self::resolvePgsqlResource($database);
+
+        if ($pgsql !== null) {
+            return self::pgsqlResourceTransactionState($pgsql);
+        }
+
         return self::STATE_UNKNOWN;
     }
 
@@ -183,6 +211,42 @@ final class FolderConnectionTransactionCoordinator
         return null;
     }
 
+    /**
+     * @param DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database
+     */
+    private static function resolveMysqli(object $database): ?mysqli
+    {
+        if (!property_exists($database, 'write_link')) {
+            return null;
+        }
+
+        return $database->write_link instanceof mysqli ? $database->write_link : null;
+    }
+
+    /**
+     * @param DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database
+     */
+    private static function resolvePgsqlResource(object $database): mixed
+    {
+        if (!property_exists($database, 'write_link')) {
+            return null;
+        }
+
+        $link = $database->write_link;
+
+        if ($link instanceof PgSqlConnection) {
+            return $link;
+        }
+
+        if (!is_resource($link) || !function_exists('pg_transaction_status')) {
+            return null;
+        }
+
+        $type = function_exists('get_resource_type') ? get_resource_type($link) : '';
+
+        return $type === 'pgsql link' || $type === 'pgsql link (closed)' ? $link : null;
+    }
+
     private static function pdoFromDbpdoEngine(dbpdoEngine $engine): ?PDO
     {
         try {
@@ -194,6 +258,39 @@ final class FolderConnectionTransactionCoordinator
         } catch (\Throwable) {
             return null;
         }
+    }
+
+    private static function mysqliTransactionState(mysqli $link): string
+    {
+        try {
+            if (!$link->query('SAVEPOINT ' . self::MYSQLI_SAVEPOINT_PROBE)) {
+                return self::STATE_IDLE;
+            }
+
+            try {
+                return $link->query('RELEASE SAVEPOINT ' . self::MYSQLI_SAVEPOINT_PROBE)
+                    ? self::STATE_ACTIVE
+                    : self::STATE_UNKNOWN;
+            } catch (\Throwable) {
+                return self::STATE_IDLE;
+            }
+        } catch (\Throwable) {
+            return self::STATE_UNKNOWN;
+        }
+    }
+
+    /** @param resource $connection */
+    private static function pgsqlResourceTransactionState(mixed $connection): string
+    {
+        $status = @pg_transaction_status($connection);
+
+        if ($status === false) {
+            return self::STATE_UNKNOWN;
+        }
+
+        return in_array($status, [PGSQL_TRANSACTION_ACTIVE, PGSQL_TRANSACTION_INTRANS, PGSQL_TRANSACTION_INERROR], true)
+            ? self::STATE_ACTIVE
+            : self::STATE_IDLE;
     }
 
     private static function assertConnectionUsable(object $root): void

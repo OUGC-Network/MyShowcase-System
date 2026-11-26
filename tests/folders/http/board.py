@@ -64,6 +64,13 @@ def main():
     ctx = harness_board.make_board(a.engine, a.mybb, a.scratch, port, pl_mode='file')
     exit_code = 2
     try:
+        subprocess.run(
+            php_cmd(os.path.join(REPO, 'tests/folders/http/clear_admin_lockout.php')),
+            cwd=ctx.board,
+            check=True,
+            capture_output=True,
+            text=True,
+        )
         acp = activate_with_retry(harness_board, ctx)
         adm = '/admin/index.php?module=myshowcase-json_sync'
         for route, name in (('blog', 'Blog'), ('gallery', 'Gallery')):

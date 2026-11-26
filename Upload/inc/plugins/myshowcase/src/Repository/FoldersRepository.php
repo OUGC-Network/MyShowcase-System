@@ -80,10 +80,14 @@ class FoldersRepository
             throw new RuntimeException('Folder transaction acquisition failed: driver rejected transaction start.');
         }
 
-        if ($engine !== SchemaManager::ENGINE_SQLITE
-            && FolderConnectionTransactionCoordinator::connectionTransactionState($this->database)
-                !== FolderConnectionTransactionCoordinator::STATE_ACTIVE) {
-            throw new RuntimeException('Folder transaction acquisition failed: connection did not enter an active folder transaction.');
+        if ($engine !== SchemaManager::ENGINE_SQLITE) {
+            $afterStart = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+            if ($afterStart !== FolderConnectionTransactionCoordinator::STATE_ACTIVE) {
+                $this->abortUnconfirmedStart($engine);
+
+                throw new RuntimeException('Folder transaction acquisition failed: connection did not enter an active folder transaction.');
+            }
         }
 
         $this->owns_transaction = true;
@@ -139,6 +143,21 @@ class FoldersRepository
                 throw new RuntimeException("Folder transaction {$sql} failed; folder-owned transaction remains active.");
             }
 
+            if (
+                $state === FolderConnectionTransactionCoordinator::STATE_IDLE
+                && FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)
+            ) {
+                $this->attemptOwnerRecoveryRollback();
+                $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+                if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                    $this->owns_transaction = false;
+                    FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+
+                    throw new RuntimeException("Folder transaction {$sql} failed.");
+                }
+            }
+
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
             $this->owns_transaction = false;
 
@@ -157,6 +176,18 @@ class FoldersRepository
         }
 
         if ($state === FolderConnectionTransactionCoordinator::STATE_UNKNOWN) {
+            if (FolderConnectionTransactionCoordinator::folderOwnsConnection($this->database, $this)) {
+                $this->attemptOwnerRecoveryRollback();
+                $state = FolderConnectionTransactionCoordinator::connectionTransactionState($this->database);
+
+                if ($state === FolderConnectionTransactionCoordinator::STATE_IDLE) {
+                    $this->owns_transaction = false;
+                    FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+
+                    throw new RuntimeException("Folder transaction {$sql} left an indeterminate connection state.");
+                }
+            }
+
             FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
             $this->owns_transaction = false;
 
@@ -165,6 +196,24 @@ class FoldersRepository
 
         $this->owns_transaction = false;
         FolderConnectionTransactionCoordinator::releaseOwner($this->database, $this);
+    }
+
+    private function abortUnconfirmedStart(string $engine): void
+    {
+        try {
+            $this->database->write_query('ROLLBACK');
+        } catch (\Throwable) {
+            // Preserve the original acquisition failure when rollback is not possible.
+        }
+    }
+
+    private function attemptOwnerRecoveryRollback(): void
+    {
+        try {
+            $this->database->write_query('ROLLBACK');
+        } catch (\Throwable) {
+            FolderConnectionTransactionCoordinator::markConnectionUnusable($this->database);
+        }
     }
 
     /**
