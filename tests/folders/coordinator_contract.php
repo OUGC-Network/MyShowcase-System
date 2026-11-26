@@ -111,6 +111,20 @@ if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('m
         $check((bool)$stillThere, 'mysqli external savepoint released after inspection');
         $mysqli->rollback();
 
+        $mysqli->begin_transaction();
+        $mysqli->query('SAVEPOINT msc_folder_txn_state_probe');
+        $collisionBefore = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
+        $legacyRelease = $mysqli->query('RELEASE SAVEPOINT msc_folder_txn_state_probe');
+        $mysqli->query('SAVEPOINT msc_folder_txn_state_probe');
+        $secondState = FolderConnectionTransactionCoordinator::connectionTransactionState($wrap);
+        $legacyStill = $mysqli->query('RELEASE SAVEPOINT msc_folder_txn_state_probe');
+
+        $check($collisionBefore === FolderConnectionTransactionCoordinator::STATE_ACTIVE, 'mysqli legacy fixed-name savepoint tolerates probe');
+        $check((bool)$legacyRelease, 'mysqli legacy fixed-name savepoint released after probe');
+        $check($secondState === FolderConnectionTransactionCoordinator::STATE_ACTIVE, 'mysqli probe does not collide with legacy fixed savepoint name');
+        $check((bool)$legacyStill, 'mysqli legacy fixed-name savepoint still usable after second probe');
+        $mysqli->rollback();
+
         $closed = new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
         $closedWrap = (object)['write_link' => $closed];
         $closed->close();

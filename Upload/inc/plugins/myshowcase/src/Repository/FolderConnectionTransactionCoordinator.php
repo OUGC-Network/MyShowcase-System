@@ -27,7 +27,7 @@ final class FolderConnectionTransactionCoordinator
     public const STATE_ACTIVE = 'active';
     public const STATE_UNKNOWN = 'indeterminate';
 
-    private const MYSQLI_SAVEPOINT_PROBE = 'msc_folder_txn_state_probe';
+    private const MYSQLI_SAVEPOINT_IDENTIFIER_MAX = 32;
 
     /** @var WeakMap<object, FoldersRepository>|null */
     private static ?WeakMap $folderOwners = null;
@@ -260,9 +260,26 @@ final class FolderConnectionTransactionCoordinator
         }
     }
 
+    private static function mysqliProbeSavepointName(): ?string
+    {
+        try {
+            $suffix = bin2hex(random_bytes(8));
+        } catch (\Throwable) {
+            return null;
+        }
+
+        $name = 'msc_ftx_' . $suffix;
+
+        return strlen($name) <= self::MYSQLI_SAVEPOINT_IDENTIFIER_MAX ? $name : null;
+    }
+
     private static function mysqliTransactionState(mysqli $link): string
     {
-        $savepoint = self::MYSQLI_SAVEPOINT_PROBE;
+        $savepoint = self::mysqliProbeSavepointName();
+
+        if ($savepoint === null) {
+            return self::STATE_UNKNOWN;
+        }
 
         try {
             if (!$link->query('SAVEPOINT ' . $savepoint)) {
@@ -294,16 +311,29 @@ final class FolderConnectionTransactionCoordinator
     }
 
     /** @param PgSqlConnection|resource $connection */
-    private static function syncPgsqlConnection(mixed $connection): void
+    private static function syncPgsqlConnection(mixed $connection): bool
     {
+        $iterations = 0;
+        $maxIterations = 100;
+
         while (@pg_connection_busy($connection)) {
+            if (++$iterations > $maxIterations) {
+                return false;
+            }
+
+            usleep(1_000);
         }
+
+        return true;
     }
 
     private static function pgsqlResourceTransactionState(mixed $connection): string
     {
         try {
-            self::syncPgsqlConnection($connection);
+            if (!self::syncPgsqlConnection($connection)) {
+                return self::STATE_UNKNOWN;
+            }
+
             $status = @pg_transaction_status($connection);
 
             if ($status === false) {
