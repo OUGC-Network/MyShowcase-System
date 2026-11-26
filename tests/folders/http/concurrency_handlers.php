@@ -289,7 +289,7 @@ if ($command === 'concurrency-run') {
     $sqliteStatus = [];
 
     if (isset($db) && str_contains(strtolower((string)$db->type), 'sqlite')) {
-        concurrency_configure_sqlite_connection($db);
+        concurrency_assert_sqlite_worker_ready($db, (string)(getcwd() ?: '.'));
         $sqliteStatus = concurrency_sqlite_worker_status($db);
         $sqliteStatus['worker_configured'] = true;
         concurrency_close_sqlite_statements($db);
@@ -355,7 +355,7 @@ if ($command === 'concurrency-run') {
                 ? ['ok' => showcaseDelete($gallery), 'operation' => 'showcaseDelete']
                 : ['ok' => (int)$mg->createFolder($uid, 'Late folder') > 0, 'operation' => 'createFolder'],
             'C08' => $worker === 0
-                ? (static function () use ($state): array {
+                ? (static function () use ($state, $statePath): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     global $db;
                     concurrency_configure_sqlite_connection($db);
@@ -367,32 +367,54 @@ if ($command === 'concurrency-run') {
                         $targetUid = (int)($user['uid'] ?? 0);
                     }
 
+                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress');
                     $handler = new UserDataHandler('delete');
+                    $ok = (bool)$handler->delete_user([$targetUid], 1);
+                    concurrency_account_race_mark($statePath, 0, 'delete_done');
 
                     return [
-                        'ok' => (bool)$handler->delete_user([$targetUid], 1),
+                        'ok' => $ok,
                         'operation' => 'UserDataHandler::delete_user',
                         'target_uid' => $targetUid,
+                        'gallery_id' => (int)($state['gallery'] ?? 0),
                         'driver' => concurrency_driver_metadata($db),
+                        'post_op_db' => concurrency_contention_db_snapshot($db, $targetUid, (int)($state['gallery'] ?? 0)),
                     ];
                 })()
-                : ['ok' => (int)$mg->createFolder($uid, 'Race create') > 0, 'operation' => 'createFolder'],
+                : (static function () use ($mg, $uid, $statePath): array {
+                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress');
+                    $folderId = (int)$mg->createFolder($uid, 'Race create');
+                    concurrency_account_race_mark($statePath, 1, 'folder_done');
+
+                    return ['ok' => $folderId > 0, 'operation' => 'createFolder', 'folder_id' => $folderId];
+                })(),
             'C09' => $worker === 0
-                ? (static function () use ($state): array {
+                ? (static function () use ($state, $statePath): array {
                     require_once MYBB_ROOT . 'inc/datahandlers/user.php';
                     global $db;
                     concurrency_configure_sqlite_connection($db);
                     $targetUid = (int)($state['race_uid'] ?? $state['uid'] ?? 0);
+                    concurrency_account_race_mark($statePath, 0, 'delete_in_progress');
                     $handler = new UserDataHandler('delete');
+                    $ok = (bool)$handler->delete_user([$targetUid], 1);
+                    concurrency_account_race_mark($statePath, 0, 'delete_done');
 
                     return [
-                        'ok' => (bool)$handler->delete_user([$targetUid], 1),
+                        'ok' => $ok,
                         'operation' => 'UserDataHandler::delete_user',
                         'target_uid' => $targetUid,
+                        'gallery_id' => (int)($state['gallery'] ?? 0),
                         'driver' => concurrency_driver_metadata($db),
+                        'post_op_db' => concurrency_contention_db_snapshot($db, $targetUid, (int)($state['gallery'] ?? 0)),
                     ];
                 })()
-                : ['ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'operation' => 'addEntryToFolder'],
+                : (static function () use ($mg, $state, $statePath): array {
+                    concurrency_account_race_mark($statePath, 1, 'folder_in_progress');
+                    $ok = $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']);
+                    concurrency_account_race_mark($statePath, 1, 'folder_done');
+
+                    return ['ok' => $ok, 'operation' => 'addEntryToFolder'];
+                })(),
             'C10' => $worker === 0
                 ? (static function () use ($gallery, $mg, $state): array {
                     global $db;
@@ -443,10 +465,12 @@ if ($command === 'concurrency-run') {
 
         $outcome = concurrency_patch_outcome($outcome, $patch);
 
-        if (in_array($scenario, ['C08', 'C09'], true)) {
-            concurrency_account_race_mark($statePath, $worker, $worker === 0 ? 'delete_done' : 'folder_done');
-        }
     } catch (Throwable $exception) {
+        if ($worker === 0 && in_array($scenario, ['C08', 'C09'], true)) {
+            $outcome['target_uid'] = (int)($outcome['target_uid'] ?? ($state['race_uid'] ?? $state['uid'] ?? 0));
+            $outcome['gallery_id'] = (int)($state['gallery'] ?? 0);
+        }
+
         concurrency_attach_exception($outcome, $exception, $db);
         $emitOutcome($outcome, $statePath, $worker);
         exit(1);
@@ -460,7 +484,7 @@ if ($command === 'concurrency-set-race') {
     $order = $argv[2] ?? 'concurrent';
     $statePath = $argv[3] ?? '';
 
-    if (!in_array($order, ['concurrent', 'delete_first', 'folder_first'], true)) {
+    if (!in_array($order, ['concurrent', 'delete_first', 'folder_first', 'overlap_delete_active', 'overlap_folder_active'], true)) {
         fwrite(STDERR, "unsupported race order\n");
         exit(2);
     }
@@ -468,6 +492,9 @@ if ($command === 'concurrency-set-race') {
     $state = concurrency_read_state($statePath);
     $state['race_order'] = $order;
     concurrency_write_state($statePath, $state);
+    $gate = concurrency_race_gate_load($statePath);
+    $gate['race_order'] = $order;
+    concurrency_race_gate_store($statePath, $gate);
     echo json_encode(['ok' => true, 'race_order' => $order], JSON_UNESCAPED_SLASHES) . "\n";
     exit(0);
 }
@@ -759,15 +786,8 @@ if ($command === 'concurrency-verify') {
                 'c'
             );
             $fail('no folders for phase b deleted user', $owned === 0);
-            $phaseBOrphans = (int)$db->fetch_field(
-                $db->simple_select(
-                    'myshowcase_folder_entries',
-                    'COUNT(folder_entry_id) AS c',
-                    "folder_id='{$state['folder_id']}'"
-                ),
-                'c'
-            );
-            $fail('phase b owned folder memberships removed', $phaseBOrphans === 0);
+            $phaseBDangling = concurrency_count_dangling_folder_memberships($db, $phaseBUid);
+            $fail('phase b no dangling folder memberships', $phaseBDangling === 0);
             $fail('phase b competing create does not survive delete', !(bool)$w1['ok'] || $owned === 0);
         })(),
         'C09' => (static function () use ($db, $state, $w0, $w1, $fail): void {
@@ -783,16 +803,16 @@ if ($command === 'concurrency-verify') {
                 'c'
             );
             $fail('owned gallery folders removed', $folders === 0);
-            $memberships = (int)$db->fetch_field(
+            $danglingGallery = (int)$db->fetch_field(
                 $db->simple_select(
-                    'myshowcase_folder_entries',
-                    'COUNT(folder_entry_id) AS c',
-                    "folder_id='{$state['folder_id']}' OR (entry_id='{$state['entry_id']}' AND folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$gallery}'))"
+                    'myshowcase_folder_entries fe LEFT JOIN ' . $db->table_prefix . 'myshowcase_folders f ON f.folder_id=fe.folder_id',
+                    'COUNT(fe.folder_entry_id) AS c',
+                    "f.folder_id IS NULL OR (f.showcase_id='{$gallery}' AND f.user_id='{$raceUid}')"
                 ),
                 'c'
             );
-            $fail('no dangling gallery memberships', $memberships === 0);
-            $fail('competing membership does not survive delete', !(bool)$w1['ok'] || $memberships === 0);
+            $fail('no dangling gallery memberships', $danglingGallery === 0);
+            $fail('competing membership does not survive delete', !(bool)$w1['ok'] || $danglingGallery === 0);
             $controlUid = (int)($state['control_uid'] ?? 0);
             $controlFolders = (int)$db->fetch_field(
                 $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$controlUid}'"),
@@ -803,6 +823,11 @@ if ($command === 'concurrency-verify') {
                 'c'
             ) === 1);
             $fail('control folder preserved', $controlFolders === 1);
+            $controlEntryRow = (int)$db->fetch_field(
+                $db->simple_select("myshowcase_data{$gallery}", 'COUNT(entry_id) AS c', "entry_id='{$state['control_entry_id']}'"),
+                'c'
+            );
+            $fail('control showcase entry row preserved', $controlEntryRow === 1);
             $controlMem = (int)$db->fetch_field(
                 $db->simple_select(
                     'myshowcase_folder_entries',
@@ -842,7 +867,46 @@ if ($command === 'concurrency-verify') {
         default => exit(2),
     };
 
-    $payload = ['scenario' => $scenario, 'engine' => (string)$db->type, 'ok' => $ok, 'workers' => [$w0, $w1], 'checks' => $checks];
+    $payload = [
+        'scenario' => $scenario,
+        'phase' => $verifyPhase === 'full' ? 'full' : $verifyPhase,
+        'engine' => (string)$db->type,
+        'ok' => $ok,
+        'workers' => [$w0, $w1],
+        'checks' => $checks,
+    ];
+
+    if (str_contains(strtolower((string)$db->type), 'mysql')) {
+        $isolation = (string)$db->fetch_field($db->write_query('SELECT @@transaction_isolation AS v'), 'v');
+        $payload['mysql_transaction_isolation'] = $isolation;
+    }
+
     echo json_encode($payload, JSON_UNESCAPED_SLASHES) . "\n";
     exit($ok ? 0 : 1);
+}
+
+if ($command === 'concurrency-db-snapshot') {
+    $scenario = strtoupper($argv[2] ?? '');
+    $statePath = $argv[3] ?? '';
+    $state = concurrency_read_state($statePath);
+    global $db;
+
+    $uid = match ($scenario) {
+        'C08' => (int)($state['phase_b_uid'] ?? $state['uid'] ?? 0),
+        'C09' => (int)($state['race_uid'] ?? $state['uid'] ?? 0),
+        default => (int)($state['uid'] ?? 0),
+    };
+    $gallery = (int)($state['gallery'] ?? 0);
+    $inProcess = concurrency_contention_db_snapshot($db, $uid, $gallery);
+    $independent = [];
+
+    if (str_contains(strtolower((string)$db->type), 'sqlite')) {
+        $independent = concurrency_sqlite_independent_snapshot((string)(getcwd() ?: '.'), $db->table_prefix, $uid, $gallery);
+    }
+
+    echo json_encode(
+        ['ok' => true, 'scenario' => $scenario, 'uid' => $uid, 'in_process' => $inProcess, 'independent' => $independent],
+        JSON_UNESCAPED_SLASHES
+    ) . "\n";
+    exit(0);
 }

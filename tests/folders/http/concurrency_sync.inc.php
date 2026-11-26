@@ -263,12 +263,53 @@ function concurrency_attach_exception(array &$outcome, Throwable $exception, obj
             ]);
         }
     }
+
+    $targetUid = (int)($outcome['target_uid'] ?? 0);
+
+    if ($targetUid > 0) {
+        try {
+            $outcome['post_failure_db'] = concurrency_contention_db_snapshot(
+                $db,
+                $targetUid,
+                (int)($outcome['gallery_id'] ?? 0)
+            );
+        } catch (Throwable) {
+            $outcome['post_failure_db'] = ['snapshot_error' => true];
+        }
+    }
+}
+
+/** @return array<string, mixed> */
+function concurrency_race_gate_load(string $statePath): array
+{
+    $gate = concurrency_state_dir($statePath) . '/account-race-gate.json';
+
+    if (!is_file($gate)) {
+        return [];
+    }
+
+    $decoded = json_decode((string)file_get_contents($gate), true);
+
+    return is_array($decoded) ? $decoded : [];
+}
+
+/** @param array<string, mixed> $data */
+function concurrency_race_gate_store(string $statePath, array $data): void
+{
+    $gate = concurrency_state_dir($statePath) . '/account-race-gate.json';
+    file_put_contents($gate, json_encode($data, JSON_UNESCAPED_SLASHES));
+}
+
+/** @param array<string, mixed> $event */
+function concurrency_race_log_event(string $statePath, array $event): void
+{
+    $path = concurrency_state_dir($statePath) . '/race-events.jsonl';
+    $event['ts'] = microtime(true);
+    file_put_contents($path, json_encode($event, JSON_UNESCAPED_SLASHES) . "\n", FILE_APPEND | LOCK_EX);
 }
 
 /**
- * Optional controlled race ordering for account-delete scenarios (test-only).
- *
- * @param 'concurrent'|'delete_first'|'folder_first' $order
+ * @param 'concurrent'|'delete_first'|'folder_first'|'overlap_delete_active'|'overlap_folder_active' $order
  */
 function concurrency_account_race_wait(string $statePath, int $worker, string $order): void
 {
@@ -276,58 +317,173 @@ function concurrency_account_race_wait(string $statePath, int $worker, string $o
         return;
     }
 
-    $mustWait = ($order === 'delete_first' && $worker === 1) || ($order === 'folder_first' && $worker === 0);
+    $mustWait = match (true) {
+        $order === 'delete_first' && $worker === 1 => true,
+        $order === 'folder_first' && $worker === 0 => true,
+        $order === 'overlap_delete_active' && $worker === 1 => true,
+        $order === 'overlap_folder_active' && $worker === 0 => true,
+        default => false,
+    };
 
     if (!$mustWait) {
         return;
     }
 
-    $dir = concurrency_state_dir($statePath);
-    $gate = $dir . '/account-race-gate.json';
     $deadline = time() + 60;
-    $flag = $order === 'delete_first' ? 'delete_done' : 'folder_done';
 
     while (time() <= $deadline) {
-        $data = is_file($gate) ? json_decode((string)file_get_contents($gate), true) : [];
+        $data = concurrency_race_gate_load($statePath);
 
-        if (is_array($data) && !empty($data[$flag])) {
+        if ($order === 'delete_first' && $worker === 1 && !empty($data['delete_done'])) {
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'delete_done']);
+
             return;
         }
 
-        usleep(10_000);
+        if ($order === 'folder_first' && $worker === 0 && !empty($data['folder_done'])) {
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'sequential_wait_release', 'order' => $order, 'flag' => 'folder_done']);
+
+            return;
+        }
+
+        if ($order === 'overlap_delete_active' && $worker === 1 && !empty($data['delete_in_progress']) && empty($data['delete_done'])) {
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_delete_active', 'order' => $order]);
+
+            return;
+        }
+
+        if ($order === 'overlap_folder_active' && $worker === 0 && !empty($data['folder_in_progress']) && empty($data['folder_done'])) {
+            concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => 'overlap_proceed_while_folder_active', 'order' => $order]);
+
+            return;
+        }
+
+        usleep(5_000);
     }
 
     throw new RuntimeException("Account race wait timed out (order={$order}, worker={$worker}).");
 }
 
-/** @param array<string, mixed> $data */
+/** @param non-empty-string $mark */
 function concurrency_account_race_mark(string $statePath, int $worker, string $mark): void
 {
-    $dir = concurrency_state_dir($statePath);
-    $gate = $dir . '/account-race-gate.json';
-    $handle = fopen($gate, 'c+');
+    $data = concurrency_race_gate_load($statePath);
 
-    if ($handle === false || !flock($handle, LOCK_EX)) {
-        return;
+    match ($mark) {
+        'delete_in_progress' => $data['delete_in_progress'] = true,
+        'delete_done' => $data['delete_done'] = true,
+        'folder_in_progress' => $data['folder_in_progress'] = true,
+        'folder_done' => $data['folder_done'] = true,
+        default => null,
+    };
+
+    concurrency_race_gate_store($statePath, $data);
+    concurrency_race_log_event($statePath, ['worker' => $worker, 'event' => $mark, 'order' => (string)($data['race_order'] ?? '')]);
+}
+
+/**
+ * @return array<string, mixed>
+ */
+function concurrency_contention_db_snapshot(object $db, int $uid, int $gallery = 0): array
+{
+    $snapshot = [
+        'user_row_count' => (int)$db->fetch_field($db->simple_select('users', 'COUNT(uid) AS c', "uid='{$uid}'"), 'c'),
+        'owned_folder_count' => (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$uid}'"), 'c'),
+        'membership_count' => (int)$db->fetch_field(
+            $db->simple_select(
+                'myshowcase_folder_entries',
+                'COUNT(folder_entry_id) AS c',
+                "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE user_id='{$uid}')"
+            ),
+            'c'
+        ),
+        'dangling_membership_count' => concurrency_count_dangling_folder_memberships($db, $uid),
+    ];
+
+    if ($gallery > 0) {
+        $snapshot['gallery_folder_count'] = (int)$db->fetch_field(
+            $db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}' AND user_id='{$uid}'"),
+            'c'
+        );
     }
 
-    $raw = stream_get_contents($handle);
-    $data = is_string($raw) && $raw !== '' ? (json_decode($raw, true) ?: []) : [];
-
-    if ($mark === 'delete_done' && $worker === 0) {
-        $data['delete_done'] = true;
+    if (str_contains(strtolower((string)($db->type ?? '')), 'sqlite') && isset($db->db) && $db->db instanceof PDO) {
+        $snapshot['sqlite_extended_code'] = (string)($db->db->errorInfo()[1] ?? '');
     }
 
-    if ($mark === 'folder_done' && $worker === 1) {
-        $data['folder_done'] = true;
+    return $snapshot;
+}
+
+function concurrency_count_dangling_folder_memberships(object $db, int $userId = 0): int
+{
+    $table = 'myshowcase_folder_entries fe LEFT JOIN ' . $db->table_prefix . 'myshowcase_folders f ON f.folder_id=fe.folder_id';
+    $where = 'f.folder_id IS NULL';
+
+    if ($userId > 0) {
+        $where .= " OR f.user_id='{$userId}'";
     }
 
-    ftruncate($handle, 0);
-    rewind($handle);
-    fwrite($handle, json_encode($data, JSON_UNESCAPED_SLASHES));
-    fflush($handle);
-    flock($handle, LOCK_UN);
-    fclose($handle);
+    return (int)$db->fetch_field($db->simple_select($table, 'COUNT(fe.folder_entry_id) AS c', $where), 'c');
+}
+
+/** @return list<array<string, mixed>> */
+/**
+ * @return array<string, mixed>
+ */
+function concurrency_sqlite_independent_snapshot(string $boardCwd, string $tablePrefix, int $uid, int $gallery = 0): array
+{
+    $path = rtrim($boardCwd, '/') . '/inc/board.db';
+    $pdo = new PDO('sqlite:' . $path, null, null, [PDO::ATTR_ERRMODE => PDO::ERRMODE_EXCEPTION]);
+  $p = $tablePrefix;
+    $uidSql = (int)$uid;
+    $snapshot = [
+        'user_row_count' => (int)$pdo->query("SELECT COUNT(*) FROM {$p}users WHERE uid={$uidSql}")->fetchColumn(),
+        'owned_folder_count' => (int)$pdo->query("SELECT COUNT(*) FROM {$p}myshowcase_folders WHERE user_id={$uidSql}")->fetchColumn(),
+        'dangling_membership_count' => (int)$pdo->query(
+            "SELECT COUNT(*) FROM {$p}myshowcase_folder_entries fe
+             LEFT JOIN {$p}myshowcase_folders f ON f.folder_id=fe.folder_id
+             WHERE f.folder_id IS NULL OR f.user_id={$uidSql}"
+        )->fetchColumn(),
+        'journal_mode' => (string)$pdo->query('PRAGMA journal_mode')->fetchColumn(),
+        'busy_timeout_ms' => (int)$pdo->query('PRAGMA busy_timeout')->fetchColumn(),
+    ];
+
+    if ($gallery > 0) {
+        $gallerySql = (int)$gallery;
+        $snapshot['gallery_folder_count'] = (int)$pdo->query(
+            "SELECT COUNT(*) FROM {$p}myshowcase_folders WHERE showcase_id={$gallerySql} AND user_id={$uidSql}"
+        )->fetchColumn();
+    }
+
+    return $snapshot;
+}
+
+/** @return list<array<string, mixed>> */
+function concurrency_read_race_events(string $statePath): array
+{
+    $path = concurrency_state_dir($statePath) . '/race-events.jsonl';
+
+    if (!is_file($path)) {
+        return [];
+    }
+
+    $events = [];
+
+    foreach (explode("\n", (string)file_get_contents($path)) as $line) {
+        $line = trim($line);
+
+        if ($line === '') {
+            continue;
+        }
+
+        $decoded = json_decode($line, true);
+
+        if (is_array($decoded)) {
+            $events[] = $decoded;
+        }
+    }
+
+    return $events;
 }
 
 function concurrency_reset_worker_outcomes(string $statePath): void

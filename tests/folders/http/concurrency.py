@@ -228,7 +228,33 @@ def run_workers(
         try:
             results = [first.get(timeout=WORKER_TIMEOUT + 30), second.get(timeout=WORKER_TIMEOUT + 30)]
         except multiprocessing.TimeoutError:
-            return [], [{'timeout': True}], 'worker pool timed out', []
+            outcomes: list[dict] = []
+            diagnostics: list[dict] = []
+            worker_records: list[dict] = []
+            errors: list[str] = ['worker pool timed out']
+            for worker_id, async_result in enumerate((first, second)):
+                proc = None
+                try:
+                    if async_result.ready():
+                        proc = async_result.get(timeout=0)
+                except Exception as worker_error:  # noqa: BLE001
+                    errors.append(f'worker {worker_id} async error: {worker_error}')
+                file_payload = _load_worker_file(state_path, worker_id)
+                record = {
+                    'worker': worker_id,
+                    'validation_error': 'worker pool timed out',
+                    'process_exit': proc.returncode if proc is not None else None,
+                    'stdout_tail': proc.stdout[-2000:] if proc is not None else '',
+                    'stderr_tail': (proc.stderr or '')[-1000:] if proc is not None else '',
+                    'file_outcome': file_payload,
+                    'payload': file_payload,
+                    'timeout': not async_result.ready(),
+                }
+                worker_records.append(record)
+                diagnostics.append(record)
+                if isinstance(file_payload, dict) and file_payload.get('ok') is True:
+                    outcomes.append(file_payload)
+            return outcomes, diagnostics, '; '.join(errors), worker_records
     if len(results) != 2:
         return [], [], f'expected 2 worker results, got {len(results)}'
     outcomes: list[dict] = []
@@ -261,7 +287,10 @@ def run_workers(
 def _validate_verifier_payload(payload: dict | None, scenario: str, phase: str = 'full') -> str | None:
     if not isinstance(payload, dict):
         return 'verifier missing payload'
-    if str(payload.get('scenario', '')).upper() not in (scenario.upper(), ''):
+    declared_scenario = str(payload.get('scenario', '')).strip()
+    if not declared_scenario:
+        return 'verifier missing scenario identifier'
+    if declared_scenario.upper() != scenario.upper():
         return f'verifier scenario mismatch {payload.get("scenario")}'
     checks = payload.get('checks')
     if not isinstance(checks, list) or len(checks) == 0:
@@ -277,7 +306,11 @@ def _validate_verifier_payload(payload: dict | None, scenario: str, phase: str =
         return 'verifier ok=false'
     if not isinstance(payload.get('ok'), bool):
         return 'verifier ok is not boolean'
-    declared_phase = str(payload.get('phase') or payload.get('subcase') or phase)
+    declared_phase = str(payload.get('phase', '')).strip()
+    if not declared_phase:
+        declared_phase = str(payload.get('subcase', '')).strip()
+    if phase != 'full' and not declared_phase:
+        return 'verifier missing phase identifier'
     if phase != 'full' and declared_phase not in (phase, {'4a': '4a', 'a': 'a'}.get(phase, phase)):
         return f'verifier phase mismatch expected {phase} got {declared_phase}'
     mandatory = MANDATORY_VERIFIER_CHECKS.get((scenario.upper(), phase), [])
@@ -378,7 +411,30 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
     result['workers'].extend(outcomes)
     result['worker_records'].extend(worker_records)
     result['diagnostics'].extend(diagnostics)
+    race_events_path = os.path.join(os.path.dirname(state_path), 'concurrency', 'race-events.jsonl')
+    if os.path.isfile(race_events_path):
+        result['race_events'] = race_events_path
+        with open(race_events_path, encoding='utf-8') as race_handle:
+            result['race_event_records'] = [json.loads(line) for line in race_handle if line.strip()]
+    gate_path = os.path.join(os.path.dirname(state_path), 'concurrency', 'account-race-gate.json')
+    if os.path.isfile(gate_path):
+        with open(gate_path, encoding='utf-8') as gate_handle:
+            result['race_gate_final'] = json.load(gate_handle)
+
     if worker_error:
+        snap = subprocess.run(
+            php_cmd(
+                os.path.join(REPO, 'tests', 'folders', 'http', 'fixture.php'),
+                'concurrency-db-snapshot',
+                scenario,
+                state_path,
+            ),
+            cwd=board_dir,
+            capture_output=True,
+            text=True,
+            timeout=WORKER_TIMEOUT,
+        )
+        result['independent_db_snapshot'] = {'exit': snap.returncode, 'stdout': snap.stdout, 'stderr': snap.stderr}
         result['worker_error'] = worker_error
         return False, worker_error, result
 
@@ -452,7 +508,11 @@ def main():
     p.add_argument('--port', type=int, default=0)
     p.add_argument('--scenario', default='', help='Run a single scenario (e.g. C01); default runs C01–C10.')
     p.add_argument('--label', default='final', help='Evidence label suffix (e.g. attempt1, final).')
-    p.add_argument('--race-order', default='concurrent', choices=['concurrent', 'delete_first', 'folder_first'])
+    p.add_argument(
+        '--race-order',
+        default='concurrent',
+        choices=['concurrent', 'delete_first', 'folder_first', 'overlap_delete_active', 'overlap_folder_active'],
+    )
     a = p.parse_args()
     if not a.mybb or not os.path.isdir(a.mybb):
         sys.exit('give --mybb: a MyBB 1.9 source tree with its vendor/ folder')
