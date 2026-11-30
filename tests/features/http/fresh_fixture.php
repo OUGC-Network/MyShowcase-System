@@ -202,6 +202,15 @@ switch ($command) {
         $out($permissionColumns());
         break;
 
+    case 'global-row-defaults':
+        $gid = (int)($argv[2] ?? 0);
+        $values = $permissionColumns();
+        if (class_exists(\MyShowcase\Repository\PermissionsRepository::class)) {
+            $values = array_merge($values, \MyShowcase\Repository\PermissionsRepository::globalGroupOverrides($gid));
+        }
+        $out($values);
+        break;
+
     case 'entry':
         $route = $argv[2];
         $sid = $showcaseId($route);
@@ -452,9 +461,13 @@ switch ($command) {
             )
         ) ?: [];
         $missingPermissionColumns = array_values(array_diff($requiredPermissions, array_keys(TABLES_DATA['myshowcase_permissions'] ?? [])));
-        $moderatorRow = $db->fetch_array(
-            $db->simple_select('myshowcase_moderators', 'folders_can_manage', "showcase_id='{$gallery}'", ['limit' => 1])
-        ) ?: [];
+        $moderatorColumns = [];
+        foreach ($db->show_fields_from('myshowcase_moderators') as $field) {
+            $name = is_array($field) ? (string)($field['Field'] ?? $field['name'] ?? '') : '';
+            if ($name !== '') {
+                $moderatorColumns[$name] = true;
+            }
+        }
         $registered = $db->fetch_array(
             $db->simple_select(
                 'myshowcase_permissions',
@@ -470,7 +483,7 @@ switch ($command) {
             'config_defaults' => $config,
             'missing_permission_columns' => $missingPermissionColumns,
             'registered_folder_permissions' => $registered,
-            'moderator_has_folders_can_manage_column' => array_key_exists('folders_can_manage', $moderatorRow),
+            'moderator_has_folders_can_manage_column' => isset($moderatorColumns['folders_can_manage']),
             'prohibited_present' => $prohibitedFound,
         ]);
         break;

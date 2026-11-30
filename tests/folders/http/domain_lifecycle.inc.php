@@ -36,7 +36,7 @@ $check(
 
 $sharedNumeric = 88001;
 $galleryShared = $insertEntry($gallery, $memberUid, $sharedNumeric, substr(md5('g-share'), 0, 10), true);
-$blogShared = $insertEntry($blog, $memberUid, $sharedNumeric, substr(md5('b-share'), 0, 10), true);
+$blogShared = $insertEntry($blog, $memberUid, $sharedNumeric, substr(md5('b-share'), 0, 10), false);
 $gallerySharedFolder = (int)$mg->createFolder($memberUid, 'Gallery share');
 $blogSharedFolder = (int)$mb->createFolder($memberUid, 'Blog share');
 $check($mg->addEntryToFolder($gallerySharedFolder, $galleryShared), 'gallery membership same numeric id');

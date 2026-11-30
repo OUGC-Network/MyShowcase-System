@@ -59,8 +59,10 @@ them (the runbook in the hand-over file uses 3307 and 5433).
 
 ## Order
 
-1. The engine-free runners (section A), once each.
+1. The engine-free runners (section A), once each (**19** invocations).
 2. For each selected engine, in the order sqlite, mysql, pgsql: the board runners (section B) that support that engine.
+3. With all three engines selected: **98** total invocations (19 + 29 sqlite board + 25 mysql + 25 pgsql). The four
+   sqlite-only interrupt harness rows (B24–B27) count only when sqlite is selected.
 
 ## A. Engine-free runners (no database, no MyBB)
 

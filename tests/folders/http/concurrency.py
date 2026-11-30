@@ -412,21 +412,6 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
     result['workers'].extend(outcomes)
     result['worker_records'].extend(worker_records)
     result['diagnostics'].extend(diagnostics)
-    concurrency_dir = os.path.join(os.path.dirname(state_path), 'concurrency')
-    event_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'race-events-*.jsonl')))
-    if event_paths:
-        result['race_events'] = event_paths
-        records: list[dict] = []
-        for event_path in event_paths:
-            with open(event_path, encoding='utf-8') as race_handle:
-                records.extend(json.loads(line) for line in race_handle if line.strip())
-        result['race_event_records'] = records
-    gate_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'account-race-gate-*.json')))
-    if gate_paths:
-        result['race_gate_final'] = {}
-        for gate_path in gate_paths:
-            with open(gate_path, encoding='utf-8') as gate_handle:
-                result['race_gate_final'][os.path.basename(gate_path)] = json.load(gate_handle)
 
     if worker_error:
         snap = subprocess.run(
@@ -443,6 +428,7 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         )
         result['independent_db_snapshot'] = {'exit': snap.returncode, 'stdout': snap.stdout, 'stderr': snap.stderr}
         result['worker_error'] = worker_error
+        _attach_race_evidence(result, state_path)
         return False, worker_error, result
 
     if scenario in TWO_PHASE:
@@ -459,6 +445,7 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         result['verifier_phase_a'] = payload_a
         if not ok_a:
             result['verifier'] = payload_a
+            _attach_race_evidence(result, state_path)
             return False, f'phase verify failed: {detail_a}', result
 
         setup_b = subprocess.run(
@@ -470,14 +457,17 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         )
         if setup_b.returncode != 0:
             result['setup_b'] = {'exit': setup_b.returncode, 'stderr': setup_b.stderr, 'stdout': setup_b.stdout}
+            _attach_race_evidence(result, state_path)
             return False, setup_b.stderr or setup_b.stdout, result
         try:
             setup_b_payload = _json_payload(setup_b.stdout)
         except (json.JSONDecodeError, ValueError):
+            _attach_race_evidence(result, state_path)
             return False, 'setup-b produced invalid JSON', result
         setup_b_error = _validate_setup_payload(setup_b_payload, scenario)
         result['setup_b'] = {'exit': setup_b.returncode, 'payload': setup_b_payload}
         if setup_b_error:
+            _attach_race_evidence(result, state_path)
             return False, f'setup-b: {setup_b_error}', result
 
         with open(state_path, encoding='utf-8') as handle:
@@ -489,13 +479,34 @@ def run_scenario(board_dir: str, scenario: str, state_path: str, server_ctx=None
         result['diagnostics'].extend(diagnostics_b)
         if worker_error_b:
             result['worker_error'] = worker_error_b
+            _attach_race_evidence(result, state_path)
             return False, worker_error_b, result
 
     ok, payload, detail = _run_verify(board_dir, scenario, state_path)
     result['verifier'] = payload
     if not ok:
+        _attach_race_evidence(result, state_path)
         return False, detail, result
+    _attach_race_evidence(result, state_path)
     return True, json.dumps(payload), result
+
+
+def _attach_race_evidence(result: dict, state_path: str) -> None:
+    concurrency_dir = os.path.join(os.path.dirname(state_path), 'concurrency')
+    event_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'race-events-*.jsonl')))
+    if event_paths:
+        result['race_events'] = event_paths
+        records: list[dict] = []
+        for event_path in event_paths:
+            with open(event_path, encoding='utf-8') as race_handle:
+                records.extend(json.loads(line) for line in race_handle if line.strip())
+        result['race_event_records'] = records
+    gate_paths = sorted(glob.glob(os.path.join(concurrency_dir, 'account-race-gate-*.json')))
+    if gate_paths:
+        result['race_gate_final'] = {}
+        for gate_path in gate_paths:
+            with open(gate_path, encoding='utf-8') as gate_handle:
+                result['race_gate_final'][os.path.basename(gate_path)] = json.load(gate_handle)
 
 
 def _owned_scenario_dir(scratch_root: str, scenario: str) -> str:

@@ -10,8 +10,9 @@ Implemented, checked against `Upload/inc/plugins/myshowcase/Plugin/Core.php` (`T
   [Other approved changes](#other-approved-changes));
 * the password column of `myshowcase_config` (`VARCHAR` 255), which the existing schema already satisfies.
 
-Groups A and B field and filter work remain Batch 3+. Group C **tables** and Batch 1 domain services are implemented; folder UI,
-routes and passwords are not. That covers the columns of `myshowcase_fields`
+Groups A and B field and filter work remain Batch 3+. **Group C (Batch 1):** folder tables, configuration columns, permission
+schema, and internal domain services are **implemented** in the plugin; folder UI, routes, visibility enforcement and
+folder/showcase password grants remain later batches. That covers the columns of `myshowcase_fields`
 (`display_option_image`, `display_in_filter_bar`, `enable_option_create`, `allowed_groups_create`), of `myshowcase_field_data`
 (`value_slug`, `parent_field_data_id`, `image`, `description`, `is_enabled`, `status`, `user_id`), the folder tables and the
 folder columns of `myshowcase_config`. The image variant and tag tables (`myshowcase_attachment_variants`, the tags table) are
@@ -364,7 +365,7 @@ After group A (option slugs and unique `value_id`), and after the entry-deleted 
 
 ## Group C — Folders (flat, T5 Batch 1)
 
-**Status: Batch 1 implemented** (schema and domain services on `agent/folders-albums-b1`). **Batch 2+ pending:**
+**Status: Batch 1 implemented** (folder tables, configuration, permissions schema, domain services, and Batch 1 tests). **Batch 2+ pending:**
 authorization, scoped access logs, routes, ACP, templates. Implementing track: **T5**.
 
 ### Purpose
@@ -463,9 +464,10 @@ propagates acquisition failures as exceptions and rolls back on errors after a w
 MyBB selectable drivers (`inc/src/Maintenance/functions_db.php`, `inc/init.php` `match`) map `sqlite` → `DB_SQLite`,
 `mysql_pdo` → `MysqlPdoDbDriver`, `pgsql_pdo` → `PostgresPdoDbDriver`, `mysqli` → `DB_MySQLi`, and `pgsql` → `DB_PgSQL`.
 `bin/cli install` with `getAvailableDatabaseDriversData(false)` offers PDO-first engines (`mysql` / `pgsql` / `sqlite`);
-legacy `mysqli` and `pgsql` remain valid configured types. Transaction observation: write `PDO` + `PDO::inTransaction()`; `mysqli` nested SAVEPOINT probe on `write_link`
-(`RELEASE SAVEPOINT msc_folder_txn_state_probe` succeeding ⇒ active transaction; errno `1305` after a successful
-`SAVEPOINT` ⇒ idle; any other probe failure ⇒ **indeterminate**; probe name does not collide with external savepoints).
+legacy `mysqli` and `pgsql` remain valid configured types. Transaction observation: write `PDO` + `PDO::inTransaction()`; `mysqli` nested `SAVEPOINT` probe on `write_link` using a
+collision-resistant generated name (`msc_ftx_<hex>`): successful `RELEASE SAVEPOINT` ⇒ active transaction; MySQL errno
+`1305` after a successful `SAVEPOINT` ⇒ idle; any other probe failure ⇒ **indeterminate** (probe does not disturb
+external savepoints).
 Legacy PostgreSQL uses `pg_transaction_status()` on `PgSql\Connection` after `pg_connection_busy` synchronization
 (`DB_PgSQL::query` waits for busy before sending the next command; draining pending results is not performed).
 `IDLE` ⇒ idle; `INTRANS`/`INERROR`/`ACTIVE` ⇒ active; `UNKNOWN` or inspection failure ⇒ **indeterminate**). Probes

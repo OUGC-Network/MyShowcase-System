@@ -37,7 +37,7 @@ markers in 18 files, and three more mentions of "todo" in documentation prose. A
 | B4 | URL residuals | Links, tests, docs | Done (documented) | M | none |
 | B5 | PWA: manifest and service worker | Front end | Partial | S | P4 |
 | B6 | Visibility and access re-audit | Access | Partial | M | B7 |
-| B7 | One moderator model | Access | Done (documented); `folders_can_manage` pending T5 Batch 1 schema | M | P1 |
+| B7 | One moderator model | Access | Done (documented); `folders_can_manage` on moderators table (Batch 1 schema); effective authorization Batch 2+ | M | P1 |
 | B8 | Naming, language files, HTTP status | Quality | Partial | M | P2 |
 | B9 | Cleanup and integrity | Quality | Partial; folder integrity checks in T5 Batch 1 | L | B6, B7, B8 |
 | FR1 | Final regression 1 | Tests | Done (IA-CLOSE, 2026-11-24) | M | P-URL-1, B4 to B9 |
@@ -47,7 +47,7 @@ markers in 18 files, and three more mentions of "todo" in documentation prose. A
 | PW2 | Folder or album password reusing the showcase logic | Gallery | Not started | M | PW1, T5 |
 | T1/T3 | Category option metadata, presentation and filter | Gallery | Not started | L | none |
 | T2b | User-creatable tags, moderation, purge task | Gallery | Not started | L | T1/T3 |
-| T5 | Folders and albums | Gallery | Partial (Batch 1: schema and domain; Batches 2–4 pending) | L | PW1 |
+| T5 | Folders and albums | Gallery | Batch 1 implemented (schema, domain, tests); Batches 2–4 (auth, UI, ACP, full FR) pending | L | PW1 |
 | T6 | Image variants pipeline and watermark options | Gallery | Partial | L | none |
 | M1 | Media library showcase, references, embeds | Media | Not started | L | T5 |
 | M2 | Media in private messages | Media | Not started | M | M1 |
@@ -413,7 +413,7 @@ language.
 
 ### T5. Folders and albums
 
-**Current state: Partial (Batch 1 corrective on branch `agent/folders-albums-b1`; Batches 2–4 pending).** Approved flat-folder schema (no nesting,
+**Current state:** Batch 1 implemented in the plugin (flat-folder schema, domain, install lifecycle, Batch 1 tests); Batches 2–4 pending. Approved flat-folder schema (no nesting,
 `public_id` not slug, owner `user_id` &gt; 0) is documented in `Documentation/schema/gallery-schema-changes.md` Group C.
 Batch 1 adds persistence, permissions schema, lifecycle cleanup and integrity checks only — no routes, ACP folder tab, or
 public password API. **What remains.** Batch 2: authorization and scoped passwords; Batch 3: frontend, JSON and language;

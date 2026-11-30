@@ -174,7 +174,8 @@ def run(ctx, scratch):
            f'{label}: one global row per group ({sorted(snapshot.keys(), key=int)} of {group_ids})')
         bad = []
         for gid, row in snapshot.items():
-            for column, value in defaults.items():
+            row_defaults = php(board_dir, 'global-row-defaults', gid)
+            for column, value in row_defaults.items():
                 if str(row.get(column)) != str(value):
                     bad.append((gid, column, row.get(column), value))
         ok(not bad, f'{label}: every seeded value equals its default' + (f' (first differences: {bad[:3]})' if bad else ''))
