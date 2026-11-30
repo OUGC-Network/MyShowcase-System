@@ -296,6 +296,30 @@ def run(ctx, scratch):
     ok(r['status'] == 200, f'a member whose group is not refused still reaches the list [{r["status"]}]')
     php(board_dir, 'save-row', 1, 'main_can_view', 1)
 
+    # ---- G1: installed folder schema and Batch 1 configuration defaults
+    print('--- G1 folder schema: installed metadata matches Batch 1 TABLES_DATA')
+    audit = php(board_dir, 'folder-schema-audit')
+    for table in ('myshowcase_folders', 'myshowcase_folder_entries'):
+        ok(audit.get('tables', {}).get(table, {}).get('missing') == [],
+           f'{table} required columns present ({audit.get("tables", {}).get(table, {}).get("missing")})')
+    ok(audit.get('prohibited_present') == [],
+       f'no prohibited folder columns ({audit.get("prohibited_present")})')
+    cfg = audit.get('config_defaults', {})
+    ok(str(cfg.get('folders_enabled', '')) == '0' and str(cfg.get('folders_multiple_membership', '')) == '1'
+       and str(cfg.get('folders_max_per_user', '')) == '0'
+       and (cfg.get('folders_label_singular') or '') == ''
+       and (cfg.get('folders_label_plural') or '') == '',
+       f'gallery folder config defaults ({cfg})')
+    perms = audit.get('registered_folder_permissions', {})
+    ok(str(perms.get('folders_can_create', '')) == '1'
+       and str(perms.get('folders_can_add_others_entries', '')) == '0'
+       and str(perms.get('folders_can_set_password', '')) == '1',
+       f'registered group folder permission defaults ({perms})')
+    ok(audit.get('missing_permission_columns') == [],
+       f'permission schema includes folder columns ({audit.get("missing_permission_columns")})')
+    ok(audit.get('moderator_has_folders_can_manage_column') is True,
+       'myshowcase_moderators exposes folders_can_manage (not a global permission column)')
+
     # ---- S7: uninstall with the table-drop setting: the seeded rows go with the table
     print('--- S7 uninstall: the rows go with the table')
     php(board_dir, 'setting', 'myshowcase_delete_tables_on_uninstall', 1)
@@ -307,6 +331,10 @@ def run(ctx, scratch):
     ok(seeded_count >= len(group_ids), f'the rows exist before the uninstall ({seeded_count})')
     ok(not php(board_dir, 'table-exists', 'mybb_myshowcase_permissions')['exists'],
        'the uninstall drops the permission table, with its seeded and saved rows')
+    ok(not php(board_dir, 'table-exists', 'mybb_myshowcase_folders')['exists'],
+       'the uninstall drops myshowcase_folders')
+    ok(not php(board_dir, 'table-exists', 'mybb_myshowcase_folder_entries')['exists'],
+       'the uninstall drops myshowcase_folder_entries')
 
     print(f'\n{PASSES} passed, {len(FAILS)} failed ({a.engine})')
     for f in FAILS:
