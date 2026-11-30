@@ -209,6 +209,12 @@
                                 ondata: (formData) => {
                                     formData.append('my_post_key', '{{ mybb.post_code }}');
 
+                                    // FilePond sends the binary as "filepond"; AttachmentsController reads $_FILES[field_key].
+                                    if (formData.has('filepond')) {
+                                        formData.append('{{ field_data.field_key }}', formData.get('filepond'), formData.get('filepond').name);
+                                        formData.delete('filepond');
+                                    }
+
                                     return formData;
                                 },
                             },
@@ -225,11 +231,8 @@
                                 pond.removeFile(fileItem);
                             }, 1000);
                         },
-                        instantUpload: true,
-                        chunkUploads: true,
-                        chunkForce: false,
-                        chunkSize: 5000000,
-                        chunkRetryDelays: [500, 1000, 3000],
+                        // The upload route accepts one multipart POST ($_FILES[field_key]); chunked PATCH is not implemented.
+                        chunkUploads: false,
                         // Labels
                         labelDecimalSeparator: undefined,
                         labelThousandsSeparator: undefined,
