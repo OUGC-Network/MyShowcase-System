@@ -11,12 +11,10 @@ Implemented, checked against `Upload/inc/plugins/myshowcase/Plugin/Core.php` (`T
 * the password column of `myshowcase_config` (`VARCHAR` 255), which the existing schema already satisfies.
 
 Groups A and B field and filter work remain Batch 3+. **Group C (Batch 1):** folder tables, configuration columns, permission
-schema, and internal domain services are **implemented** in the plugin; folder UI, routes, visibility enforcement and
-folder/showcase password grants remain later batches. That covers the columns of `myshowcase_fields`
-(`display_option_image`, `display_in_filter_bar`, `enable_option_create`, `allowed_groups_create`), of `myshowcase_field_data`
-(`value_slug`, `parent_field_data_id`, `image`, `description`, `is_enabled`, `status`, `user_id`), the folder tables and the
-folder columns of `myshowcase_config`. The image variant and tag tables (`myshowcase_attachment_variants`, the tags table) are
-not in `TABLES_DATA` either. The status of every item is given in its group and in the [change log](#change-log).
+schema, and internal domain services are **implemented** in the plugin; folder UI, routes, visibility enforcement and folder/showcase password grants remain later batches.
+
+Groups A and B field/filter columns in `myshowcase_fields` and `myshowcase_field_data` remain unimplemented. **Group C
+folder tables and `myshowcase_config` folder columns are implemented.** Image variants and tags (`myshowcase_attachment_variants`, tags table) are not in `TABLES_DATA`. The status of every item is given in its group and in the [change log](#change-log).
 
 The tables are defined in `Upload/inc/plugins/myshowcase/Plugin/Core.php` (`TABLES_DATA`) and created or altered by
 `Upload/inc/plugins/myshowcase/src/Service/SchemaManager.php` when the plugin is activated. How JSON files describe
@@ -392,7 +390,7 @@ Flat folders (albums, playlists, …) within one showcase: each folder belongs t
 | `public_id` | VARCHAR(slugLength) | NOT NULL | — | Stable public identifier. |
 | `showcase_id` | INT UNSIGNED | NOT NULL | — | Showcase. |
 | `user_id` | INT UNSIGNED | NOT NULL | — | Owner; must be a real user (&gt; 0). |
-| `name` | VARCHAR(120) | NOT NULL | `''` | Display name. |
+| `name` | VARCHAR(120) | NOT NULL | *(none in logical schema; portable installs may show `DEFAULT ''` in engine metadata)* | Display name. |
 | `description` | VARCHAR(500) | NOT NULL | `''` | Description. |
 | `visibility` | TINYINT UNSIGNED | NOT NULL | `0` | `0` / `1` / `2` (see above). |
 | `password` | VARCHAR(255) | NOT NULL | `''` | Reserved for Batch 2 hashing. |
@@ -468,8 +466,8 @@ legacy `mysqli` and `pgsql` remain valid configured types. Transaction observati
 collision-resistant generated name (`msc_ftx_<hex>`): successful `RELEASE SAVEPOINT` ⇒ active transaction; MySQL errno
 `1305` after a successful `SAVEPOINT` ⇒ idle; any other probe failure ⇒ **indeterminate** (probe does not disturb
 external savepoints).
-Legacy PostgreSQL uses `pg_transaction_status()` on `PgSql\Connection` after `pg_connection_busy` synchronization
-(`DB_PgSQL::query` waits for busy before sending the next command; draining pending results is not performed).
+Legacy PostgreSQL uses `pg_transaction_status()` on `PgSql\Connection` after bounded `pg_connection_busy` polling;
+inspection is refused when busy state cannot be cleared within the harness limit and results are not drained externally.
 `IDLE` ⇒ idle; `INTRANS`/`INERROR`/`ACTIVE` ⇒ active; `UNKNOWN` or inspection failure ⇒ **indeterminate**). Probes
 must not disturb externally owned savepoints. Failed acquisition/release recovery issues
 `ROLLBACK` only while folder ownership is registered and marks the connection unusable when `ROLLBACK` fails or state stays
@@ -487,7 +485,9 @@ Scratch `insertEntry()` passes `insert_id=false` to `insert_query()` when the fi
 explicitly, avoiding `DB_PgSQL::insert_id()` / `currval` for fixed cross-showcase IDs (gate-verified fixture-only
 correction).
 
-On SQLite, successful `BEGIN IMMEDIATE` acceptance is verified when the driver does not reject the start statement.
+On SQLite, transaction-state observation uses the inner PDO `inTransaction()` signal on the write link; contested
+`BEGIN IMMEDIATE` paths may surface `SQLITE_BUSY` without a guaranteed final statement or commit state (historical
+concurrency evidence limitation). Successful `BEGIN IMMEDIATE` acceptance is verified when the driver does not reject the start statement.
 MySQL and PostgreSQL PDO acquisition additionally requires an active transaction state after the start statement; failed
 confirmation rolls back an unconfirmed start. Conflicting external transactions are refused when state is active before
 acquisition, or when SQLite rejects a second `BEGIN IMMEDIATE` on the same connection. No production test hooks are used;
