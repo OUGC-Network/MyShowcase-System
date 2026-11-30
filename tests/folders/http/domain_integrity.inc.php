@@ -28,6 +28,17 @@ $integrityReport = static function () use ($reportPath, $check): array {
         $exit === 0 && is_array($decoded) && isset($decoded['orphans'], $decoded['information']),
         'integrity report executed with expected JSON'
     );
+    $requiredSections = [
+        'folders_without_showcase', 'folders_without_user', 'folder_invalid_owner',
+        'folder_entries_without_folder', 'folder_entries_without_entry',
+    ];
+    foreach ($requiredSections as $section) {
+        $check(
+            isset($decoded['orphans'][$section]) && is_array($decoded['orphans'][$section])
+            && array_key_exists('count', $decoded['orphans'][$section]),
+            "integrity report includes {$section} section"
+        );
+    }
 
     if ($exit !== 0 || !is_array($decoded)) {
         throw new RuntimeException('integrity report failed: ' . trim($stderr !== '' ? $stderr : $stdout));

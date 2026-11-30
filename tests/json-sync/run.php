@@ -85,6 +85,14 @@ $collection = static fn(?array $fields = null, array $extra = []) => $extra + [
 check(JsonValidator::validate($collection()) === [], 'a minimal collection is valid');
 check(JsonValidator::validate(['type' => 'showcase', 'version' => '1.0.0', 'collection' => 'blog', 'main_per_page' => 5]) === [], 'a minimal showcase is valid');
 check(isset(JsonSchema::showcaseColumns()['main_prune_age']) && JsonValidator::validate(['type' => 'showcase', 'version' => '1.0.0', 'collection' => 'blog', 'main_prune_age' => 30]) === [], 'main_prune_age is a JSON showcase key');
+foreach (['folders_enabled', 'folders_label_singular', 'folders_label_plural', 'folders_multiple_membership', 'folders_max_per_user'] as $folderKey) {
+    check(isset(JsonSchema::showcaseColumns()[$folderKey]), "json schema exposes {$folderKey}");
+}
+check(JsonValidator::validate([
+    'type' => 'showcase', 'version' => '1.0.0', 'collection' => 'gallery',
+    'folders_enabled' => 0, 'folders_label_singular' => '', 'folders_label_plural' => '',
+    'folders_multiple_membership' => 1, 'folders_max_per_user' => 0,
+], 'showcase') === [], 'json validator keeps folder config defaults');
 check(paths(JsonValidator::validate(['version' => '1.0.0'])) === ['$.type'], 'type is required');
 check(in_array('$.version', paths(JsonValidator::validate(['type' => 'collection', 'version' => '1.0', 'name' => 'x', 'fields' => []]))), 'version must be x.y.z');
 

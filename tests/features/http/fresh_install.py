@@ -298,19 +298,27 @@ def run(ctx, scratch):
     php(board_dir, 'save-row', 1, 'main_can_view', 1)
 
     # ---- G1: installed folder schema and Batch 1 configuration defaults
-    print('--- G1 folder schema: installed metadata matches Batch 1 TABLES_DATA')
+    print('--- G1 folder schema: installed metadata matches approved Batch 1 schema')
     audit = php(board_dir, 'folder-schema-audit')
     for table in ('myshowcase_folders', 'myshowcase_folder_entries'):
         ok(audit.get('tables', {}).get(table, {}).get('missing') == [],
            f'{table} required columns present ({audit.get("tables", {}).get(table, {}).get("missing")})')
     ok(audit.get('prohibited_present') == [],
        f'no prohibited folder columns ({audit.get("prohibited_present")})')
+    ok(audit.get('issues') == [], f'installed metadata matches expectations ({audit.get("issues")})')
     cfg = audit.get('config_defaults', {})
-    ok(str(cfg.get('folders_enabled', '')) == '0' and str(cfg.get('folders_multiple_membership', '')) == '1'
-       and str(cfg.get('folders_max_per_user', '')) == '0'
-       and (cfg.get('folders_label_singular') or '') == ''
-       and (cfg.get('folders_label_plural') or '') == '',
+    ok('folders_enabled' in cfg and cfg['folders_enabled'] is not None and str(cfg.get('folders_enabled')) == '0'
+       and 'folders_multiple_membership' in cfg and str(cfg.get('folders_multiple_membership')) == '1'
+       and 'folders_max_per_user' in cfg and str(cfg.get('folders_max_per_user')) == '0'
+       and 'folders_label_singular' in cfg and cfg.get('folders_label_singular') == ''
+       and 'folders_label_plural' in cfg and cfg.get('folders_label_plural') == '',
        f'gallery folder config defaults ({cfg})')
+    ok(audit.get('config_issues') == [], f'folder config columns are NOT NULL ({audit.get("config_issues")})')
+    guest = audit.get('guest_folder_permissions', {})
+    ok(str(guest.get('folders_can_create', '')) == '0'
+       and str(guest.get('folders_can_add_others_entries', '')) == '0'
+       and str(guest.get('folders_can_set_password', '')) == '0',
+       f'guest folder permission defaults ({guest})')
     perms = audit.get('registered_folder_permissions', {})
     ok(str(perms.get('folders_can_create', '')) == '1'
        and str(perms.get('folders_can_add_others_entries', '')) == '0'

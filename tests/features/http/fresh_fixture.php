@@ -420,72 +420,8 @@ switch ($command) {
         break;
 
     case 'folder-schema-audit':
-        $prohibited = ['parent_folder_id', 'folder_slug', 'folders_max_depth', 'entry_count', 'cover_entry_id', 'cover_attachment_id'];
-        $requiredFolders = [
-            'folder_id', 'public_id', 'showcase_id', 'user_id', 'name', 'description', 'visibility',
-            'password', 'display_order', 'dateline', 'update_dateline',
-        ];
-        $requiredEntries = ['folder_entry_id', 'folder_id', 'entry_id', 'display_order', 'dateline'];
-        $requiredConfig = [
-            'folders_enabled', 'folders_label_singular', 'folders_label_plural',
-            'folders_multiple_membership', 'folders_max_per_user',
-        ];
-        $requiredPermissions = ['folders_can_create', 'folders_can_add_others_entries', 'folders_can_set_password'];
-        $tables = [];
-        $prohibitedFound = [];
-
-        foreach (['myshowcase_folders' => $requiredFolders, 'myshowcase_folder_entries' => $requiredEntries] as $table => $required) {
-            $columns = [];
-            foreach ($db->show_fields_from($table) as $field) {
-                $name = is_array($field) ? (string)($field['Field'] ?? $field['name'] ?? '') : '';
-                if ($name !== '') {
-                    $columns[$name] = $field;
-                }
-            }
-            $missing = array_values(array_diff($required, array_keys($columns)));
-            foreach ($prohibited as $column) {
-                if (isset($columns[$column])) {
-                    $prohibitedFound[] = "{$table}.{$column}";
-                }
-            }
-            $tables[$table] = ['columns' => array_keys($columns), 'missing' => $missing];
-        }
-
-        $gallery = $showcaseId('gallery');
-        $config = $db->fetch_array(
-            $db->simple_select(
-                'myshowcase_config',
-                implode(',', $requiredConfig),
-                "showcase_id='{$gallery}'",
-                ['limit' => 1]
-            )
-        ) ?: [];
-        $missingPermissionColumns = array_values(array_diff($requiredPermissions, array_keys(TABLES_DATA['myshowcase_permissions'] ?? [])));
-        $moderatorColumns = [];
-        foreach ($db->show_fields_from('myshowcase_moderators') as $field) {
-            $name = is_array($field) ? (string)($field['Field'] ?? $field['name'] ?? '') : '';
-            if ($name !== '') {
-                $moderatorColumns[$name] = true;
-            }
-        }
-        $registered = $db->fetch_array(
-            $db->simple_select(
-                'myshowcase_permissions',
-                implode(',', $requiredPermissions),
-                "showcase_id='0' AND group_id='2'",
-                ['limit' => 1]
-            )
-        ) ?: [];
-
-        $out([
-            'engine' => (string)$db->type,
-            'tables' => $tables,
-            'config_defaults' => $config,
-            'missing_permission_columns' => $missingPermissionColumns,
-            'registered_folder_permissions' => $registered,
-            'moderator_has_folders_can_manage_column' => isset($moderatorColumns['folders_can_manage']),
-            'prohibited_present' => $prohibitedFound,
-        ]);
+        require __DIR__ . '/fresh_folder_schema_audit.inc.php';
+        $out($auditPayload);
         break;
 
     case 'set-ip':

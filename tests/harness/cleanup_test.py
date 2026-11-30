@@ -23,6 +23,8 @@ p.add_argument('--engine', required=True, choices=['sqlite', 'mysql', 'pgsql'])
 p.add_argument('--mybb', default=os.environ.get('MYBB_SOURCE', ''))
 p.add_argument('--scratch', required=True)
 p.add_argument('--port', type=int, default=18996)
+p.add_argument('--folder-discard', action='store_true',
+               help='after D252 checks, verify discard_board drops an activated plugin database with folder tables')
 a = p.parse_args()
 
 # the system folders only: no php here, so the installer cannot start
@@ -64,7 +66,43 @@ def main():
         print('  FAILED:', message)
     sys.stdout.flush()
     shutil.rmtree(run_dir, ignore_errors=True)
-    return 1 if failures else 0
+
+    folder_failures = []
+    if not failures and a.folder_discard:
+        php_bin = os.environ.get('PHP_BIN', 'php')
+        saved_path = os.environ.get('PATH', '')
+        discard_dir = os.path.join(a.scratch, f'cleanup-folder-{a.engine}-' + os.urandom(3).hex())
+        os.makedirs(discard_dir, exist_ok=True)
+        discard_db = f'msc_test_cleanup_folder_{a.engine}_' + os.urandom(3).hex()
+        discard_port = a.port + 3
+        php_dir = os.path.dirname(php_bin) if os.path.isfile(php_bin) else ''
+        os.environ['PATH'] = os.pathsep.join([p for p in (php_dir, saved_path) if p])
+        try:
+            ctx = board.make_board(a.engine, a.mybb, discard_dir, discard_port, 'stub', None, dbname=discard_db)
+            board.activate(ctx)
+            php_cmd = php_bin if os.path.isfile(php_bin) else 'php'
+            exists = subprocess.run(
+                [php_cmd, '-r', 'define("IN_MYBB",1); require "./inc/init.php"; echo $db->table_exists("myshowcase_folders") ? "1" : "0";'],
+                cwd=ctx.board, capture_output=True, text=True, check=False)
+            folder_failures.append((exists.stdout.strip() == '1',
+                                    f'plugin activation created folder tables before discard (stdout={exists.stdout.strip()!r})'))
+            board.discard_board(ctx, discard_dir)
+            if a.engine in ('mysql', 'pgsql'):
+                folder_failures.append((not board.database_exists(a.engine, discard_db),
+                                        f'folder discard leaves no database {discard_db}'))
+            folder_failures.append((not os.path.exists(ctx.board), f'folder discard removes board folder {ctx.board}'))
+        except Exception as exc:
+            folder_failures.append((False, f'folder discard scenario raised {exc!r}'))
+        finally:
+            os.environ['PATH'] = saved_path
+            shutil.rmtree(discard_dir, ignore_errors=True)
+
+    folder_failed = [msg for passed, msg in folder_failures if not passed]
+    if folder_failures:
+        print(f'{len(folder_failures) - len(folder_failed)} passed, {len(folder_failed)} failed (folder discard, {a.engine})')
+        for msg in folder_failed:
+            print('  FAILED:', msg)
+    return 1 if failures or folder_failed else 0
 
 
 if __name__ == '__main__':

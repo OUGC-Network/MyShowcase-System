@@ -13,14 +13,22 @@ use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
 $softEntry = $insertEntry($gallery, $memberUid, 0, 'soft-entry');
 $softFolder = (int)$mg->createFolder($memberUid, 'Soft folder');
 $check($mg->addEntryToFolder($softFolder, $softEntry), 'soft-delete membership added');
+$softMembershipId = (int)$db->fetch_field(
+    $db->simple_select('myshowcase_folder_entries', 'folder_entry_id', "folder_id='{$softFolder}' AND entry_id='{$softEntry}'"),
+    'folder_entry_id'
+);
 $softCtx = (new BuildShowcase())->getShowcase($gallery)->context;
 $softRow = $db->fetch_array($db->simple_select("myshowcase_data{$gallery}", '*', "entry_id='{$softEntry}'"));
 $softCtx->entries_repository->updateEntry(
     $softCtx->entries_manager->generateEntry(array_merge($softRow, ['status' => ContentStatuses::SoftDeleted]))
 );
 $check(
-    (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$softFolder}' AND entry_id='{$softEntry}'"), 'c') === 1,
-    'soft-deleted entry keeps folder membership'
+    (int)$db->fetch_field($db->simple_select("myshowcase_data{$gallery}", 'status', "entry_id='{$softEntry}'"), 'status') === ContentStatuses::SoftDeleted,
+    'soft-deleted entry uses production status transition'
+);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'folder_entry_id', "folder_entry_id='{$softMembershipId}'"), 'folder_entry_id') === $softMembershipId,
+    'soft-deleted entry keeps original membership identity'
 );
 $softCtx->entries_repository->updateEntry(
     $softCtx->entries_manager->generateEntry(array_merge($softRow, ['status' => ContentStatuses::VisibleApproved]))
@@ -28,6 +36,10 @@ $softCtx->entries_repository->updateEntry(
 $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$softFolder}' AND entry_id='{$softEntry}'"), 'c') === 1,
     'restored entry keeps single membership'
+);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'folder_entry_id', "folder_entry_id='{$softMembershipId}'"), 'folder_entry_id') === $softMembershipId,
+    'restored entry keeps unchanged membership identity'
 );
 $check(
     (int)$db->fetch_field($db->simple_select("myshowcase_data{$gallery}", 'status', "entry_id='{$softEntry}'"), 'status') === ContentStatuses::VisibleApproved,
@@ -54,6 +66,7 @@ $check(
 $attachEntry = $insertEntry($gallery, $memberUid, 0, 'attach-entry');
 $attachFolder = (int)$mg->createFolder($memberUid, 'Attach folder');
 $check($mg->addEntryToFolder($attachFolder, $attachEntry), 'attachment scenario membership');
+$entryBefore = $db->fetch_array($db->simple_select("myshowcase_data{$gallery}", 'subject, status, user_id', "entry_id='{$attachEntry}'")) ?: [];
 $attachUploadRoot = MYBB_ROOT . 'uploads/myshowcase-folders-fixture';
 if (!is_dir($attachUploadRoot)) {
     mkdir($attachUploadRoot, 0o777, true);
@@ -81,15 +94,20 @@ $attachId = (int)$db->insert_query('myshowcase_attachments', [
     'thumbnail_name' => '',
     'field_id' => 0,
 ]);
+$attachBefore = $db->fetch_array($db->simple_select('myshowcase_attachments', 'file_name, mime_type, file_size, attachment_name', "attachment_id='{$attachId}'")) ?: [];
 $check($mg->deleteFolder($attachFolder, $memberUid), 'folder delete with attachment');
 $check(
-    (int)$db->fetch_field($db->simple_select('myshowcase_attachments', 'COUNT(attachment_id) AS c', "attachment_id='{$attachId}'"), 'c') === 1,
-    'folder delete preserves attachment row'
+    (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$attachFolder}'"), 'c') === 0,
+    'folder delete removes memberships with attachment scenario'
 );
 $check(
-    (int)$db->fetch_field($db->simple_select("myshowcase_data{$gallery}", 'COUNT(entry_id) AS c', "entry_id='{$attachEntry}'"), 'c') === 1,
-    'folder delete preserves entry row with attachment'
+    (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "folder_id='{$attachFolder}'"), 'c') === 0,
+    'folder delete removes folder row with attachment scenario'
 );
+$entryAfter = $db->fetch_array($db->simple_select("myshowcase_data{$gallery}", 'subject, status, user_id', "entry_id='{$attachEntry}'")) ?: [];
+$attachAfter = $db->fetch_array($db->simple_select('myshowcase_attachments', 'file_name, mime_type, file_size, attachment_name', "attachment_id='{$attachId}'")) ?: [];
+$check($entryBefore === $entryAfter, 'folder delete preserves entry column values');
+$check($attachBefore === $attachAfter, 'folder delete preserves attachment column values');
 $check(
     is_file($attachUploadRoot . '/' . $attachStored) && hash_file('sha256', $attachUploadRoot . '/' . $attachStored) === $attachDigestBefore,
     'folder delete preserves attachment file bytes'
@@ -133,11 +151,28 @@ if ($handler->validate_user()) {
 }
 $delUid = (int)$db->fetch_field($db->simple_select('users', 'uid', "username='folder_del_user'"), 'uid');
 $delShowcase = (int)$mg->createFolder($delUid, 'Owned by delete user');
+$noFolderPassword = bin2hex(random_bytes(8));
+$noFolderHandler = new UserDataHandler('insert');
+$noFolderHandler->set_data([
+    'username' => 'folder_no_folder', 'password' => $noFolderPassword, 'password2' => $noFolderPassword,
+    'email' => 'nofolder@example.localhost', 'email2' => 'nofolder@example.localhost',
+    'usergroup' => REGISTERED_GROUP_ID, 'regip' => '127.0.0.1',
+]);
+$check($noFolderHandler->validate_user() && $noFolderHandler->insert_user(), 'account without folders created');
+$noFolderUid = (int)$db->fetch_field($db->simple_select('users', 'uid', "username='folder_no_folder'"), 'uid');
 $delHandler = new UserDataHandler('delete');
-$check((bool)$delHandler->delete_user([$delUid], 1), 'account delete integration');
+$check((bool)$delHandler->delete_user([$delUid, $noFolderUid], 1), 'bulk account delete integration');
+$check(
+    (int)$db->fetch_field($db->simple_select('users', 'COUNT(uid) AS c', "uid IN ('{$delUid}','{$noFolderUid}')"), 'c') === 0,
+    'account delete removes original user ids'
+);
 $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$delUid}'"), 'c') === 0,
     'account delete removes owned folders'
+);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "folder_id='{$delUserFolder}'"), 'c') === 1,
+    'unrelated folder preserved after account delete'
 );
 
 $contentPassword = bin2hex(random_bytes(8));
@@ -164,25 +199,46 @@ $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "user_id='{$contentUid}'"), 'c') === 1,
     'content-only cleanup preserves owned folder'
 );
+$contentEntryGone = (int)$db->fetch_field(
+    $db->simple_select("myshowcase_data{$gallery}", 'COUNT(entry_id) AS c', "entry_id='{$contentEntry}'"),
+    'c'
+) === 0;
+$check(
+    $contentEntryGone
+    && (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$contentFolder}' AND entry_id='{$contentEntry}'"), 'c') === 0,
+    'content-only membership follows permanent entry deletion'
+);
 
-$emptyShowcaseFolder = (int)$mg->createFolder($memberUid, 'Pre showcase delete');
 $blogSid = $showcaseId('blog');
-$db->delete_query('myshowcase_folder_entries', "folder_id IN (SELECT folder_id FROM {$db->table_prefix}myshowcase_folders WHERE showcase_id='{$blogSid}')");
-$db->delete_query('myshowcase_folders', "showcase_id='{$blogSid}'");
-$db->insert_query('myshowcase_folders', [
-    'public_id' => substr(md5('orphan-blog'), 0, 10),
-    'showcase_id' => $blogSid,
-    'user_id' => $memberUid,
-    'name' => 'Blog only folder',
-    'description' => '',
-    'visibility' => FolderVisibilities::Public,
-    'password' => '',
-    'display_order' => 0,
-    'dateline' => $when(),
-    'update_dateline' => $when(),
-]);
+$blogDeleteFolder = (int)$mb->createFolder($memberUid, 'Blog delete folder');
+$blogDeleteEntry = $insertEntry($blog, $memberUid, 0, 'blog-delete-entry');
+$check($mb->addEntryToFolder($blogDeleteFolder, $blogDeleteEntry), 'blog membership before showcase delete');
+$blogMembershipCount = (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$blogDeleteFolder}'"), 'c');
+$galleryFolderCountBeforeBlogDelete = (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}'"), 'c');
 showcaseDelete($blogSid);
 $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$blogSid}'"), 'c') === 0,
-    'showcase delete removes folders'
+    'showcase delete removes folders with memberships present'
+);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$blogDeleteFolder}'"), 'c') === 0,
+    'showcase delete removes memberships'
+);
+$check(
+    $blogMembershipCount > 0,
+    'showcase delete had active memberships at deletion time'
+);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}'"), 'c') === $galleryFolderCountBeforeBlogDelete,
+    'unrelated showcase folders preserved'
+);
+
+$db->update_query('myshowcase_config', ['folders_enabled' => 0], "showcase_id='{$gallery}'");
+$disabledDeleteFolder = (int)$mg->createFolder($memberUid, 'Disabled delete folder');
+$disabledEntry = $insertEntry($gallery, $memberUid, 0, 'disabled-delete-entry');
+$check($mg->addEntryToFolder($disabledDeleteFolder, $disabledEntry), 'membership with folders disabled');
+showcaseDelete($gallery);
+$check(
+    (int)$db->fetch_field($db->simple_select('myshowcase_folders', 'COUNT(folder_id) AS c', "showcase_id='{$gallery}'"), 'c') === 0,
+    'showcase delete removes folders when folders feature disabled'
 );

@@ -306,6 +306,8 @@ switch ($command) {
         $check(!$mg->addEntryToFolder($folderA, $singleEntry), 'second folder membership refused when disabled');
         $db->update_query('myshowcase_config', ['folders_multiple_membership' => 1], "showcase_id='{$gallery}'");
 
+        require __DIR__ . '/domain_restrictions.inc.php';
+        require __DIR__ . '/domain_integration.inc.php';
         require __DIR__ . '/domain_integrity.inc.php';
         require __DIR__ . '/domain_lifecycle.inc.php';
 
