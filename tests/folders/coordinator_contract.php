@@ -79,9 +79,15 @@ $mysqliHost = getenv('MYSQL_HOST') ?: '127.0.0.1';
 $mysqliUser = getenv('MYSQL_USER') ?: 'root';
 
 if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('mysqli')) {
-    $mysqli = @new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
+    $mysqli = null;
 
-    if (!$mysqli->connect_errno) {
+    try {
+        $mysqli = new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
+    } catch (mysqli_sql_exception) {
+        $mysqli = null;
+    }
+
+    if ($mysqli instanceof mysqli && !$mysqli->connect_errno) {
         $wrap = (object)['write_link' => $mysqli];
         $check(
             FolderConnectionTransactionCoordinator::connectionTransactionState($wrap) === FolderConnectionTransactionCoordinator::STATE_IDLE,
@@ -125,18 +131,28 @@ if ($mysqliHost === '127.0.0.1' && $mysqliPort === '3307' && extension_loaded('m
         $check((bool)$legacyStill, 'mysqli legacy fixed-name savepoint still usable after second probe');
         $mysqli->rollback();
 
-        $closed = new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
-        $closedWrap = (object)['write_link' => $closed];
-        $closed->close();
         try {
-            $closedState = FolderConnectionTransactionCoordinator::connectionTransactionState($closedWrap);
-            $check(
-                $closedState !== FolderConnectionTransactionCoordinator::STATE_IDLE,
-                'mysqli unexpected probe failure does not classify as idle'
-            );
-        } catch (\Throwable) {
-            $check(true, 'mysqli unexpected probe failure does not classify as idle');
+            $closed = new mysqli($mysqliHost, $mysqliUser, getenv('MYSQL_PASSWORD') ?: '', 'mysql', (int)$mysqliPort);
+        } catch (mysqli_sql_exception) {
+            $closed = null;
         }
+
+        if ($closed instanceof mysqli) {
+            $closedWrap = (object)['write_link' => $closed];
+            $closed->close();
+            try {
+                $closedState = FolderConnectionTransactionCoordinator::connectionTransactionState($closedWrap);
+                $check(
+                    $closedState !== FolderConnectionTransactionCoordinator::STATE_IDLE,
+                    'mysqli unexpected probe failure does not classify as idle'
+                );
+            } catch (\Throwable) {
+                $check(true, 'mysqli unexpected probe failure does not classify as idle');
+            }
+        } else {
+            $check(false, 'mysqli duplicate connection for closed-link probe');
+        }
+
         $mysqli->close();
     } else {
         $failures[] = 'mysqli scratch endpoint connect failed';
