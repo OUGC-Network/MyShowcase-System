@@ -145,9 +145,22 @@ if (str_contains($routed_path, '/attachment/') ||
 } else {
     $minimalLoad = false;
 
-    require_once $change_dir . '/global.php';
+    require_once $change_dir . '/inc/init.php';
+
+    // registerTwigExtension() resolves Twig\Environment immediately; the loader needs the same main namespace as a full
+    // load (decision D221) before global.php runs.
+    $view = \MyBB\app(\MyBB\View\Runtime\Runtime::class);
+
+    $view->setContext([
+        'script' => basename($_SERVER['PHP_SELF']),
+        'action' => $mybb->get_input('action'),
+    ]);
+
+    $view->setMainNamespace('frontend');
 
     registerTwigExtension(ShowcaseTwigExtension::class);
+
+    require_once $change_dir . '/global.php';
 }
 
 if (!function_exists('MyShowcase\Plugin\Functions\hooksRun')) {
