@@ -16,6 +16,7 @@ use MyLanguage;
 use MyShowcase\Container;
 use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Enum\CacheDataTypes;
+use MyShowcase\Enum\FormTypes;
 use MyShowcase\Enum\ModeratorPermissions;
 use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Repository\CommentsRepository;
@@ -260,7 +261,22 @@ EOL;
                 }
 
                 if (isset($this->showcase_input[$permission_name])) {
-                    $insert_data[$permission_name] = $this->showcase_input[$permission_name];
+                    switch ($permission_definition['input_type']) {
+                        case FormTypes::Text:
+                        case FormTypes::Select:
+                            $insert_data[$permission_name] = $this->showcase_input[$permission_name];
+
+                            break;
+                        case FormTypes::YesNo:
+                        case FormTypes::Number:
+                            $insert_data[$permission_name] = (int)$this->showcase_input[$permission_name];
+
+                            break;
+                        case FormTypes::SelectMultipleGroups:
+                            $insert_data[$permission_name] = (array)$this->showcase_input[$permission_name];
+
+                            break;
+                    }
                 }
             }
 
@@ -269,7 +285,7 @@ EOL;
             if ($has_custom_permissions) {
                 $showcase->context->permissions_repository->updatePermission(
                     $insert_data,
-                    $group_permission_data['permission_id']
+                    (int)$group_permission_data['permission_id']
                 );
             } else {
                 $showcase->context->permissions_repository->insertPermission($insert_data);
@@ -463,9 +479,13 @@ EOL;
 
                         admin_redirect(
                             $this->mybb->get_input('json_file') === ''
-                                ? JsonUi::url(['action' => 'detach', 'type' => 'showcase', 'id' => $this->showcase_id], false)
+                                ? JsonUi::url(['action' => 'detach', 'type' => 'showcase', 'id' => $this->showcase_id],
+                                false)
                                 : JsonUi::url([
-                                'action' => 'preview', 'type' => 'showcase', 'id' => $this->showcase_id, 'mode' => 'link',
+                                'action' => 'preview',
+                                'type' => 'showcase',
+                                'id' => $this->showcase_id,
+                                'mode' => 'link',
                                 'file' => $this->mybb->get_input('json_file'),
                             ], false)
                         );
@@ -491,7 +511,10 @@ EOL;
                     if ((int)$this->mybb->get_input('showcase_password_clear', MyBB::INPUT_INT) === 1) {
                         $showcase_data['password'] = '';
                     } elseif (isset($showcase_data['password']) && $showcase_data['password'] !== '') {
-                        $showcase_data['password'] = password_hash((string)$showcase_data['password'], PASSWORD_DEFAULT);
+                        $showcase_data['password'] = password_hash(
+                            (string)$showcase_data['password'],
+                            PASSWORD_DEFAULT
+                        );
                     } else {
                         unset($showcase_data['password']);
                     }
@@ -582,7 +605,12 @@ EOL;
                         );
                     }
 
-                    foreach ((new ShowcaseService($this->cache_manager))->validate($showcase_data, $this->showcase_id) as $error) {
+                    foreach (
+                        (new ShowcaseService($this->cache_manager))->validate(
+                            $showcase_data,
+                            $this->showcase_id
+                        ) as $error
+                    ) {
                         $error_messages[] = $this->language->{$error['key']} ?? $error['message'];
                     }
 
@@ -792,7 +820,10 @@ EOL;
                 $this->language->{'myshowcase_admin_summary_create_update_category_' . $category_key . '_description'}
             );
 
-            $managedColumns = $is_create_page ? [] : JsonLock::default()->managedColumns('showcase', (array)$showcase->context->showcase);
+            $managedColumns = $is_create_page ? [] : JsonLock::default()->managedColumns(
+                'showcase',
+                (array)$showcase->context->showcase
+            );
 
             foreach ($categories_objects[$category_key]['single'] as $field_name => $field_definition) {
                 $settingHtml = buildPermissionsRow(
@@ -1576,7 +1607,12 @@ EOL;
                 $form_container->output_cell($showcase_id, ['class' => 'align_center']);
 
                 $jsonInfo = ($showcase_data['json_file'] ?? '') !== ''
-                    ? JsonUi::rowInfo('showcase', (int)$showcase_id, $showcase_data, (new JsonSync($this->cache_manager))->statusOf($showcase_data, 'showcase'))
+                    ? JsonUi::rowInfo(
+                        'showcase',
+                        (int)$showcase_id,
+                        $showcase_data,
+                        (new JsonSync($this->cache_manager))->statusOf($showcase_data, 'showcase')
+                    )
                     : '';
 
                 $form_container->output_cell("<a href='{$url_edit}'>{$showcase_data['name']}</a>" . $jsonInfo);

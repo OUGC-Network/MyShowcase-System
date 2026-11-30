@@ -351,7 +351,7 @@ function admin_user_groups_edit_commit(): void
     $existing_permission = $permissions_repository->queryPermission(["group_id='{$group_id}'"], 'permission_id');
 
     if ($existing_permission) {
-        $permissions_repository->updatePermission($insert_data, $existing_permission['permission_id']);
+        $permissions_repository->updatePermission($insert_data, (int)$existing_permission['permission_id']);
     } else {
         $permissions_repository->insertPermission($insert_data);
     }
