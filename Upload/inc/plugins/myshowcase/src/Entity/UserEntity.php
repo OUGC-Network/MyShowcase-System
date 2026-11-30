@@ -11,7 +11,7 @@ use MyShowcase\Security\PermissionsFactory;
 class UserEntity
 {
     private Collection $groups;
-    private ?PermissionEntity $permissions = null;
+    private ?PermissionEntity $permissions;
 
     public function __construct(
         public $user_id = null,

@@ -62,10 +62,6 @@ class UsersManager
      */
     public function userPermissionsGet(UserEntity $user): void
     {
-        if ($user->getPermissions() !== null) {
-            return;
-        }
-
         static $permissions_cache = [];
 
         if (isset($permissions_cache[$user->uid])) {
