@@ -93,6 +93,10 @@
                     {% if field_data.input_pattern %}pattern="{{ field_data.input_pattern }}"{% endif %}
             />
                 {% elseif field_data.html_type == 'file' %}
+            <noscript>
+                <p class="field__description">{{ lang.myshowcase_create_update_file_field_no_javascript }}</p>
+            </noscript>
+            <p class="field-upload-errors" id="{{ field_data.field_key }}_upload_errors" role="alert" hidden></p>
             <input type="file"
                    name="{{ field_data.field_key }}"
                    value="{{ field_data.getValue() }}"
@@ -121,6 +125,47 @@
                         FilePondPluginImageTransform,
                         FilePondPluginImageValidateSize,
                     );
+
+                    const uploadErrorBox = document.getElementById('{{ field_data.field_key }}_upload_errors');
+
+                    const showFieldUploadError = (message) => {
+                        if (!uploadErrorBox || !message) {
+                            return;
+                        }
+
+                        uploadErrorBox.textContent = message;
+                        uploadErrorBox.hidden = false;
+                    };
+
+                    const clearFieldUploadError = () => {
+                        if (!uploadErrorBox) {
+                            return;
+                        }
+
+                        uploadErrorBox.textContent = '';
+                        uploadErrorBox.hidden = true;
+                    };
+
+                    const uploadErrorMessage = (body) => {
+                        if (!body) {
+                            return '{{ lang.myshowcase_create_update_file_upload_failed|e('js') }}';
+                        }
+
+                        try {
+                            const data = JSON.parse(body);
+
+                            if (data.error) {
+                                return data.error;
+                            }
+                        } catch (e) {
+                        }
+
+                        if (typeof body === 'string' && body.length < 600 && !body.includes('<html')) {
+                            return body;
+                        }
+
+                        return '{{ lang.myshowcase_create_update_file_upload_failed|e('js') }}';
+                    };
 
                     // Create a FilePond instance
                     const pond = FilePond.create(document.querySelector('#{{ field_data.field_key }}'), {
@@ -198,7 +243,8 @@
                                 },
                                 withCredentials: false,
                                 onerror: (response) => {
-                                    console.error('Upload error:', response);
+                                    console.error(response);
+                                    showFieldUploadError(uploadErrorMessage(response));
                                 },
                                 onload: (response) => {
                                     // todo, refresh attachment list or mark attachment
@@ -222,15 +268,19 @@
                         onprocessfile: (error, fileItem) => {
                             if (error) {
                                 console.error('Error processing file:', error);
+                                const body = error?.body ?? error?.serverId ?? error?.main;
+                                showFieldUploadError(uploadErrorMessage(typeof body === 'string' ? body : ''));
                                 return;
                             }
 
                             console.log('File processed successfully:', fileItem);
+                            clearFieldUploadError();
 
                             setTimeout(() => {
                                 pond.removeFile(fileItem);
                             }, 1000);
                         },
+                        instantUpload: true,
                         // The upload route accepts one multipart POST ($_FILES[field_key]); chunked PATCH is not implemented.
                         chunkUploads: false,
                         // Labels

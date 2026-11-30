@@ -1024,6 +1024,87 @@ class EntriesManager
     }
 
     /**
+     * Uploads files posted with the entry form (native file inputs when JavaScript is off, or alongside FilePond).
+     *
+     * @return list<string> One human-readable error per failed file; the field label is included.
+     */
+    public function uploadSubmittedFieldFiles(EntryEntity $entry): array
+    {
+        if (!$this->context->current_user->hasPermission(UserPermissions::AttachmentsCanUpload)) {
+            return [];
+        }
+
+        require_once MYBB_ROOT . 'inc/functions_upload.php';
+
+        $errors = [];
+
+        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+            if ($field->html_type !== FieldHtmlTypes::File ||
+                !$field->isViewableInForm() ||
+                $field->read_only ||
+                !$field->canFill()) {
+                continue;
+            }
+
+            $field_key = $field->field_key;
+
+            if (!isset($_FILES[$field_key])) {
+                continue;
+            }
+
+            $field_label = $this->fieldLabel($field);
+            $field_definition = $this->context->collection_fields[$field_id] ?? [];
+
+            foreach ($this->normalizedUploadedFiles($_FILES[$field_key]) as $uploaded_file) {
+                if ((int)($uploaded_file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE ||
+                    ($uploaded_file['name'] ?? '') === '') {
+                    continue;
+                }
+
+                $result = $this->context->attachments_manager->uploadAttachment(
+                    $uploaded_file,
+                    $entry,
+                    field_id: (int)$field_id,
+                    field_definition: $field_definition,
+                );
+
+                if (isset($result['error'])) {
+                    $errors[] = $field_label . ': ' . $result['error'];
+                }
+            }
+
+            unset($_FILES[$field_key]);
+        }
+
+        return $errors;
+    }
+
+    /**
+     * @param array<string, mixed> $file_entry
+     * @return list<array<string, mixed>>
+     */
+    private function normalizedUploadedFiles(array $file_entry): array
+    {
+        if (!is_array($file_entry['name'] ?? null)) {
+            return [$file_entry];
+        }
+
+        $normalized = [];
+
+        foreach (array_keys($file_entry['name']) as $index) {
+            $normalized[] = [
+                'name' => $file_entry['name'][$index],
+                'type' => $file_entry['type'][$index] ?? '',
+                'tmp_name' => $file_entry['tmp_name'][$index] ?? '',
+                'error' => $file_entry['error'][$index] ?? UPLOAD_ERR_NO_FILE,
+                'size' => $file_entry['size'][$index] ?? 0,
+            ];
+        }
+
+        return $normalized;
+    }
+
+    /**
      * @return array
      */
     public function validateGetError(): array
@@ -1070,7 +1151,7 @@ class EntriesManager
         $user = $this->context->users_manager->getUserByID($this->validation_entry->user_id);
 
         if (!$user || !$user->hasPermission(UserPermissions::EntriesCanPost)) {
-            if ($user->uid === $this->context->current_user->uid) {
+            if ($user && (int)$user->uid === (int)$this->context->current_user->uid) {
                 $this->validateSetError(
                     $this->context->language->myshowcase_validation_errors_entry_no_permission_current
                 );

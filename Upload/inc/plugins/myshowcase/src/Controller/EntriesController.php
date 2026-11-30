@@ -1202,6 +1202,12 @@ class EntriesController extends BaseController
 
             $isPreview = isset($this->context->mybb->input['preview']);
 
+            if (!$isPreview) {
+                $this->context->render_manager->error_messages = array_merge(
+                    $this->context->render_manager->error_messages,
+                    $this->context->entries_manager->uploadSubmittedFieldFiles($entry)
+                );
+            }
 
             if (!$is_update) {
 

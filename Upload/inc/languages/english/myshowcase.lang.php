@@ -239,6 +239,8 @@ $l = array_merge($l, [
     'myshowcase_view_attachments_unapproved_single' => '1 unapproved attachment.',
 
     'myshowcase_create_update_attachment_error_missing_file' => 'You did not select a file to upload.',
+    'myshowcase_create_update_file_field_no_javascript' => 'Choose a file with the control below, then post the entry. The image is uploaded when you submit the form.',
+    'myshowcase_create_update_file_upload_failed' => 'The file could not be uploaded. Check its type and size, then try again.',
     'myshowcase_create_update_attachment_error_size_too_low' => 'The file {1} is too small. The minimum file size allowed is {2}.',
     'myshowcase_create_update_attachment_error_size_too_large' => 'The file {1} is too large. The maximum file size allowed is {2}.',
     'myshowcase_create_update_attachment_error_size_too_large_field' => 'The file {1} is too large for the field "{2}". The maximum file size allowed is {3}.',
