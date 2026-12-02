@@ -19,7 +19,7 @@ use MyShowcase\Enum\ContentStatuses;
 use MyShowcase\Event\EventDispatcher;
 use MyShowcase\Enum\UserPermissions;
 use MyShowcase\Repository\AttachmentsRepository;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\StringUtil;
 use MyShowcase\Util\UuidUtil;
 use MysqlPdoDbDriver;
@@ -59,7 +59,7 @@ class AttachmentsManager
     private array $return_data_file = [];
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
         //private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
         //private readonly MyLanguage $language,
         //private readonly User $current_user,
@@ -144,7 +144,7 @@ class AttachmentsManager
      */
     private function attachmentTypes(): array
     {
-        return $this->context->cache_manager->get(CacheDataTypes::AttachmentTypes)[$this->context->showcase->showcase_id] ?? [];
+        return $this->showcase->cache_manager->get(CacheDataTypes::AttachmentTypes)[$this->showcase->showcase->showcase_id] ?? [];
     }
 
     public function getAttachmentByPublicId(string $attachment_public_id): AttachmentEntity|bool
@@ -166,7 +166,7 @@ class AttachmentsManager
      */
     public function uploadQuotaError(int $user_id, int $file_size): ?string
     {
-        $quota_kilobytes = $this->context->current_user->getPermission(
+        $quota_kilobytes = $this->showcase->current_user->getPermission(
             UserPermissions::AttachmentsLimitUploadQuotaAmount
         );
 
@@ -176,7 +176,7 @@ class AttachmentsManager
 
         $quota = $quota_kilobytes * 1024;
 
-        $user_total_usage = $this->context->attachments_repository->queryAttachmentSum(
+        $user_total_usage = $this->showcase->attachments_repository->queryAttachmentSum(
             ["user_id='{$user_id}'"]
         ) + $file_size;
 
@@ -184,8 +184,8 @@ class AttachmentsManager
             return null;
         }
 
-        return $this->context->language->sprintf(
-            $this->context->language->error_reachedattachquota,
+        return $this->showcase->language->sprintf(
+            $this->showcase->language->error_reachedattachquota,
             get_friendly_size($quota)
         );
     }
@@ -200,7 +200,7 @@ class AttachmentsManager
     private function fieldLabelOf(array $field_definition): string
     {
         $field_key = (string)($field_definition['field_key'] ?? '');
-        $language = $this->context->language;
+        $language = $this->showcase->language;
         $language_key = 'myshowcase_collection_field_' . $field_key;
 
         if (isset($language->$language_key) && $language->$language_key !== '' && $language->$language_key !== $language_key) {
@@ -222,17 +222,17 @@ class AttachmentsManager
     ): array
     {
         if (isset($attachment_data['error']) && $attachment_data['error'] !== 0) {
-            $error_message = $this->context->language->myshowcase_attachments_upload_error_upload_failed . $this->context->language->error_uploadfailed_detail;
+            $error_message = $this->showcase->language->myshowcase_attachments_upload_error_upload_failed . $this->showcase->language->error_uploadfailed_detail;
 
             $error_message .= match ($attachment_data['error']) {
-                self::UPLOAD_ERROR_INI_SIZE => $this->context->language->error_uploadfailed_php1,
-                self::UPLOAD_ERROR_FORM_SIZE => $this->context->language->error_uploadfailed_php2,
-                self::UPLOAD_ERROR_PARTIAL => $this->context->language->error_uploadfailed_php3,
-                self::UPLOAD_ERROR_NO_FILE => $this->context->language->error_uploadfailed_php4,
-                self::UPLOAD_ERROR_NO_TMP_DIR => $this->context->language->error_uploadfailed_php6,
-                self::UPLOAD_ERROR_CANT_WRITE => $this->context->language->error_uploadfailed_php7,
-                default => $this->context->language->sprintf(
-                    $this->context->language->error_uploadfailed_phpx,
+                self::UPLOAD_ERROR_INI_SIZE => $this->showcase->language->error_uploadfailed_php1,
+                self::UPLOAD_ERROR_FORM_SIZE => $this->showcase->language->error_uploadfailed_php2,
+                self::UPLOAD_ERROR_PARTIAL => $this->showcase->language->error_uploadfailed_php3,
+                self::UPLOAD_ERROR_NO_FILE => $this->showcase->language->error_uploadfailed_php4,
+                self::UPLOAD_ERROR_NO_TMP_DIR => $this->showcase->language->error_uploadfailed_php6,
+                self::UPLOAD_ERROR_CANT_WRITE => $this->showcase->language->error_uploadfailed_php7,
+                default => $this->showcase->language->sprintf(
+                    $this->showcase->language->error_uploadfailed_phpx,
                     $attachment_data['error']
                 ),
             };
@@ -253,19 +253,19 @@ class AttachmentsManager
             }
 
             if (!empty($entry->post_hash)) {
-                $owners[] = "post_hash='" . $this->context->database->escape_string((string)$entry->post_hash) . "'";
+                $owners[] = "post_hash='" . $this->showcase->database->escape_string((string)$entry->post_hash) . "'";
             }
 
-            $files = $owners ? $this->context->attachments_repository->queryAttachmentCount([
+            $files = $owners ? $this->showcase->attachments_repository->queryAttachmentCount([
                 "field_id='" . (int)$field_id . "'",
                 '(' . implode(' OR ', $owners) . ')',
             ]) : 0;
 
             if ($files >= MultipleChoiceUtil::MAX_FILES) {
-                $this->context->language->load('datahandler_myshowcase', false, true);
+                $this->showcase->language->load('datahandler_myshowcase', false, true);
 
-                return ['error' => $this->context->language->sprintf(
-                    $this->context->language->myshowcase_datahandler_file_count_maximum,
+                return ['error' => $this->showcase->language->sprintf(
+                    $this->showcase->language->myshowcase_datahandler_file_count_maximum,
                     (string)($field_definition['field_key'] ?? ''),
                     (string)MultipleChoiceUtil::MAX_FILES
                 )];
@@ -277,7 +277,7 @@ class AttachmentsManager
         $is_local = !empty($attachment_data['local_file']);
 
         if (($is_local ? false : !is_uploaded_file($attachment_data['tmp_name'])) || empty($attachment_data['tmp_name'])) {
-            return ['error' => $this->context->language->myshowcase_attachments_upload_error_upload_failed . $this->context->language->error_uploadfailed_php4];
+            return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_upload_failed . $this->showcase->language->error_uploadfailed_php4];
         }
 
         $attachment_extension = my_strtolower(get_extension($attachment_data['name']));
@@ -289,10 +289,10 @@ class AttachmentsManager
         )));
 
         if ($field_extensions !== [] && !in_array($attachment_extension, $field_extensions, true)) {
-            $this->context->language->load('datahandler_myshowcase', false, true);
+            $this->showcase->language->load('datahandler_myshowcase', false, true);
 
-            return ['error' => $this->context->language->sprintf(
-                $this->context->language->myshowcase_datahandler_file_type,
+            return ['error' => $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_datahandler_file_type,
                 (string)($attachment_data['name'] ?? ''),
                 implode(', ', $field_extensions)
             )];
@@ -312,18 +312,18 @@ class AttachmentsManager
         }
 
         if ($attachment_type_data === false) {
-            return ['error' => $this->context->language->error_attachtype];
+            return ['error' => $this->showcase->language->error_attachtype];
         }
 
         if (!empty($field_id)) {
             if (empty($field_definition)) {
-                return ['error' => $this->context->language->myshowcase_attachments_upload_error_upload_failed]; // todo, update lang
+                return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_upload_failed]; // todo, update lang
             }
 
             if ($attachment_data['size'] < $field_definition['minimum_size'] * 1024 && !empty($field_definition['minimum_size'])) {
                 return [
-                    'error' => $this->context->language->sprintf(
-                        $this->context->language->myshowcase_create_update_attachment_error_size_too_low,
+                    'error' => $this->showcase->language->sprintf(
+                        $this->showcase->language->myshowcase_create_update_attachment_error_size_too_low,
                         htmlspecialchars_uni($attachment_data['name']),
                         get_friendly_size($field_definition['minimum_size'] * 1024)
                     )
@@ -333,8 +333,8 @@ class AttachmentsManager
             if ($attachment_data['size'] > $field_definition['maximum_size'] * 1024 && !empty($field_definition['maximum_size'])) {
                 // The message names the field and the file (batch S2, A.2): a list of files tells which one was refused
                 return [
-                    'error' => $this->context->language->sprintf(
-                        $this->context->language->myshowcase_create_update_attachment_error_size_too_large_field,
+                    'error' => $this->showcase->language->sprintf(
+                        $this->showcase->language->myshowcase_create_update_attachment_error_size_too_large_field,
                         htmlspecialchars_uni($attachment_data['name']),
                         htmlspecialchars_uni($this->fieldLabelOf($field_definition)),
                         get_friendly_size($field_definition['maximum_size'] * 1024)
@@ -345,8 +345,8 @@ class AttachmentsManager
 
         if ($attachment_data['size'] > $attachment_type_data['maximum_size'] * 1024 && !empty($attachment_type_data['maximum_size'])) {
             return [
-                'error' => $this->context->language->sprintf(
-                    $this->context->language->error_attachsize,
+                'error' => $this->showcase->language->sprintf(
+                    $this->showcase->language->error_attachsize,
                     htmlspecialchars_uni($attachment_data['name']),
                     $attachment_type_data['maximum_size']
                 )
@@ -360,12 +360,12 @@ class AttachmentsManager
         if (!empty($entry->entry_id)) {
             $where_clause = "entry_id='{$entry->entry_id}'";
         } else {
-            $where_clause = "post_hash='{$this->context->database->escape_string($entry->post_hash)}'";
+            $where_clause = "post_hash='{$this->showcase->database->escape_string($entry->post_hash)}'";
         }
 
-        $existing_attachment = $this->context->attachments_repository->queryAttachment(
+        $existing_attachment = $this->showcase->attachments_repository->queryAttachment(
             [
-                "file_name='{$this->context->database->escape_string($attachment_data['name'])}'",
+                "file_name='{$this->showcase->database->escape_string($attachment_data['name'])}'",
                 $where_clause
             ],
         );
@@ -373,16 +373,16 @@ class AttachmentsManager
         $existing_attachment_id = (int)($existing_attachment['attachment_id'] ?? 0);
 
         if ($existing_attachment_id && !$is_update) {
-            return ['error' => $this->context->language->error_alreadyuploaded];
+            return ['error' => $this->showcase->language->error_alreadyuploaded];
         }
 
         // Check if the attachment directory (YYYYMM) exists, if not, create it
         $directory_month_name = gmdate('Ym');
 
-        if (!is_dir($this->context->showcase->attachments_uploads_path . '/' . $directory_month_name)) {
-            mkdir($this->context->showcase->attachments_uploads_path . '/' . $directory_month_name);
+        if (!is_dir($this->showcase->showcase->attachments_uploads_path . '/' . $directory_month_name)) {
+            mkdir($this->showcase->showcase->attachments_uploads_path . '/' . $directory_month_name);
 
-            if (!is_dir($this->context->showcase->attachments_uploads_path . '/' . $directory_month_name)) {
+            if (!is_dir($this->showcase->showcase->attachments_uploads_path . '/' . $directory_month_name)) {
                 $directory_month_name = '';
             }
         }
@@ -413,15 +413,15 @@ class AttachmentsManager
         }
 
         if (!empty($file_upload_result['error'])) {
-            $error_message = $this->context->language->myshowcase_attachments_upload_error_upload_failed . $this->context->language->error_uploadfailed_detail;
+            $error_message = $this->showcase->language->myshowcase_attachments_upload_error_upload_failed . $this->showcase->language->error_uploadfailed_detail;
 
             switch ($file_upload_result['error']) {
                 case self::UPLOAD_ERROR_INVALID:
-                    $error_message .= $this->context->language->error_uploadfailed_nothingtomove;
+                    $error_message .= $this->showcase->language->error_uploadfailed_nothingtomove;
 
                     break;
                 case self::UPLOAD_ERROR_FAILED:
-                    $error_message .= $this->context->language->error_uploadfailed_movefailed;
+                    $error_message .= $this->showcase->language->error_uploadfailed_movefailed;
 
                     break;
             }
@@ -430,19 +430,19 @@ class AttachmentsManager
         }
 
         // Let's just double-check that it exists
-        if (!file_exists($this->context->showcase->attachments_uploads_path . '/' . $file_name)) {
-            return ['error' => $this->context->language->myshowcase_attachments_upload_error_upload_failed . $this->context->language->error_uploadfailed_detail . $this->context->language->error_uploadfailed_lost];
+        if (!file_exists($this->showcase->showcase->attachments_uploads_path . '/' . $file_name)) {
+            return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_upload_failed . $this->showcase->language->error_uploadfailed_detail . $this->showcase->language->error_uploadfailed_lost];
         }
 
         do {
             $public_id = (new StringUtil())->generatePublicId();
 
             // The unique key covers the attachments of every showcase, so the check does too.
-            $unique_found = !$this->context->database->fetch_field(
-                $this->context->database->simple_select(
+            $unique_found = !$this->showcase->database->fetch_field(
+                $this->showcase->database->simple_select(
                     'myshowcase_attachments',
                     'attachment_id',
-                    "public_id='{$this->context->database->escape_string($public_id)}'",
+                    "public_id='{$this->showcase->database->escape_string($public_id)}'",
                     ['limit' => 1]
                 ),
                 'attachment_id'
@@ -450,7 +450,7 @@ class AttachmentsManager
         } while (!$unique_found);
 
         $this->insert_data = [
-            'showcase_id' => $this->context->showcase->showcase_id,
+            'showcase_id' => $this->showcase->showcase->showcase_id,
             'public_id' => $public_id,
             'user_id' => $entry->user_id,
             'file_name' => $file_name,
@@ -482,9 +482,9 @@ class AttachmentsManager
             unset($this->insert_data['dateline']);
         }
 
-        if (!$is_update && $this->context->current_user->hasPermission(UserPermissions::AttachmentsModerateNew)) {
+        if (!$is_update && $this->showcase->current_user->hasPermission(UserPermissions::AttachmentsModerateNew)) {
             $this->insert_data['status'] = ContentStatuses::AwaitingApproval;
-        } elseif ($is_update && $this->context->current_user->hasPermission(
+        } elseif ($is_update && $this->showcase->current_user->hasPermission(
                 UserPermissions::AttachmentsModerateUpdates
             )) {
             $this->insert_data['status'] = ContentStatuses::AwaitingApproval;
@@ -493,23 +493,23 @@ class AttachmentsManager
         // If we're uploading an image, check the MIME type compared to the image type and attempt to generate a thumbnail
         if (in_array($attachment_extension, ['gif', 'png', 'jpg', 'jpeg', 'jpe', 'webp'])) {
             $full_image_dimensions = getimagesize(
-                $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
             );
 
             if (!is_array($full_image_dimensions)) {
-                delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
-                return ['error' => $this->context->language->myshowcase_attachments_upload_error_upload_failed];
+                return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_upload_failed];
             }
 
             if (!empty($attachment_type_data['image_minimum_dimensions_width'])) {
                 if ($full_image_dimensions[0] < $attachment_type_data['image_minimum_dimensions_width'] ||
                     $full_image_dimensions[1] < $attachment_type_data['image_minimum_dimensions_height']) {
-                    delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                    delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
                     return [
-                        'error' => $this->context->language->sprintf(
-                            $this->context->language->myshowcase_attachments_upload_error_minimum_dimensions,
+                        'error' => $this->showcase->language->sprintf(
+                            $this->showcase->language->myshowcase_attachments_upload_error_minimum_dimensions,
                             htmlspecialchars_uni($this->insert_data['attachment_name']),
                             $attachment_type_data['image_minimum_dimensions_width'],
                             $attachment_type_data['image_minimum_dimensions_height']
@@ -521,11 +521,11 @@ class AttachmentsManager
             if (!empty($attachment_type_data['image_maximum_dimensions_width'])) {
                 if ($full_image_dimensions[0] > $attachment_type_data['image_maximum_dimensions_width'] ||
                     $full_image_dimensions[1] > $attachment_type_data['image_maximum_dimensions_height']) {
-                    delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                    delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
                     return [
-                        'error' => $this->context->language->sprintf(
-                            $this->context->language->myshowcase_attachments_upload_error_maximum_dimensions,
+                        'error' => $this->showcase->language->sprintf(
+                            $this->showcase->language->myshowcase_attachments_upload_error_maximum_dimensions,
                             htmlspecialchars_uni($this->insert_data['attachment_name']),
                             $attachment_type_data['image_maximum_dimensions_width'],
                             $attachment_type_data['image_maximum_dimensions_height']
@@ -552,7 +552,7 @@ class AttachmentsManager
                 $attachment_mime = my_strtolower(
                     explode(
                         ';',
-                        finfo_file($file_info, $this->context->showcase->attachments_uploads_path . '/' . $file_name)
+                        finfo_file($file_info, $this->showcase->showcase->attachments_uploads_path . '/' . $file_name)
                     )[0] ?? ''
                 );
 
@@ -560,7 +560,7 @@ class AttachmentsManager
             } elseif (function_exists('mime_content_type')) {
                 $attachment_mime = my_strtolower(
                     mime_content_type(
-                        MYBB_ROOT . $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                        MYBB_ROOT . $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
                     )
                 );
             }
@@ -569,53 +569,53 @@ class AttachmentsManager
 
             // we check again just in case
             if ($attachment_type_data['mime_type'] !== $attachment_mime) {
-                return ['error' => $this->context->language->error_attachtype];
+                return ['error' => $this->showcase->language->error_attachtype];
             }
 
             if ($full_image_dimensions[2] !== $image_mime || !$image_mime) {
-                delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
-                return ['error' => $this->context->language->myshowcase_attachments_upload_error_invalid_type];
+                return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_invalid_type];
             }
 
             require_once MYBB_ROOT . 'inc/functions_image.php';
 
-            if ($this->context->showcase->attachments_thumbnails_width > 0 &&
-                $this->context->showcase->attachments_thumbnails_height > 0 &&
+            if ($this->showcase->showcase->attachments_thumbnails_width > 0 &&
+                $this->showcase->showcase->attachments_thumbnails_height > 0 &&
                 in_array($image_mime, [IMAGETYPE_GIF, IMAGETYPE_JPEG, IMAGETYPE_PNG])) {
                 $thumbnail_image_data = generate_thumbnail(
-                    $this->context->showcase->attachments_uploads_path . '/' . $file_name,
-                    $this->context->showcase->attachments_uploads_path,
+                    $this->showcase->showcase->attachments_uploads_path . '/' . $file_name,
+                    $this->showcase->showcase->attachments_uploads_path,
                     str_replace('.attach', "_thumb.{$attachment_extension}", $file_name),
-                    $this->context->showcase->attachments_thumbnails_width,
-                    $this->context->showcase->attachments_thumbnails_height
+                    $this->showcase->showcase->attachments_thumbnails_width,
+                    $this->showcase->showcase->attachments_thumbnails_height
                 );
 
                 // todo, maybe should just ignore ?
                 if ($thumbnail_image_data['code'] === self::ERROR_THUMBNAIL_FAILED) {
-                    delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                    delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
-                    return ['error' => $this->context->language->myshowcase_attachments_upload_error_upload_failed];
+                    return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_upload_failed];
                 }
 
                 // we only generate thumbnails for large images
                 if ($thumbnail_image_data['code'] !== self::ERROR_THUMBNAIL_TOO_SMALL) {
                     if (empty($thumbnail_image_data['filename'])) {
-                        delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                        delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
-                        return ['error' => $this->context->language->myshowcase_attachments_upload_error_thumbnail_failure];
+                        return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_thumbnail_failure];
                     }
 
                     $this->return_data['thumbnail_name'] = $this->insert_data['thumbnail_name'] = $thumbnail_image_data['filename'];
 
                     $thumbnail_image_dimensions = getimagesize(
-                        $this->context->showcase->attachments_uploads_path . '/' . $thumbnail_image_data['filename']
+                        $this->showcase->showcase->attachments_uploads_path . '/' . $thumbnail_image_data['filename']
                     );
 
                     if (!is_array($thumbnail_image_dimensions)) {
-                        delete_uploaded_file($this->context->showcase->attachments_uploads_path . '/' . $file_name);
+                        delete_uploaded_file($this->showcase->showcase->attachments_uploads_path . '/' . $file_name);
 
-                        return ['error' => $this->context->language->myshowcase_attachments_upload_error_thumbnail_failure];
+                        return ['error' => $this->showcase->language->myshowcase_attachments_upload_error_thumbnail_failure];
                     }
 
                     $this->return_data['thumbnail_dimensions'] = $this->insert_data['thumbnail_dimensions'] = "{$thumbnail_image_dimensions[0]}x{$thumbnail_image_dimensions[1]}";
@@ -626,14 +626,14 @@ class AttachmentsManager
                 }
             }
 
-            $watermark_image_path = MYBB_ROOT . $this->context->showcase->attachments_watermark_file;
+            $watermark_image_path = MYBB_ROOT . $this->showcase->showcase->attachments_watermark_file;
 
             //if requested and is_enabled, watermark the master image
-            if ($this->context->current_user->hasPermission(UserPermissions::AttachmentsWaterMarkImages) &&
+            if ($this->showcase->current_user->hasPermission(UserPermissions::AttachmentsWaterMarkImages) &&
                 $do_watermark &&
                 file_exists($watermark_image_path)) {
                 //get watermark image object
-                switch (strtolower(get_extension($this->context->showcase->attachments_watermark_file))) {
+                switch (strtolower(get_extension($this->showcase->showcase->attachments_watermark_file))) {
                     case 'gif':
                         $watermark_image_object = imagecreatefromgif($watermark_image_path);
                         break;
@@ -655,11 +655,11 @@ class AttachmentsManager
 
                     //get size of base image
                     $image_full_details = getimagesize(
-                        $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                        $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
                     );
 
                     //set watermark location
-                    switch ($this->context->showcase->attachments_watermark_location) {
+                    switch ($this->showcase->showcase->attachments_watermark_location) {
                         case self::WATERMARK_LOCATION_LOWER_LEFT:
                             $watermark_position_x = 5;
 
@@ -691,17 +691,17 @@ class AttachmentsManager
                     switch ($image_mime) {
                         case IMAGETYPE_GIF:
                             $watermarked_attachment_file = imagecreatefromgif(
-                                $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                                $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
                             );
                             break;
                         case IMAGETYPE_JPEG:
                             $watermarked_attachment_file = imagecreatefromjpeg(
-                                $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                                $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
                             );
                             break;
                         case IMAGETYPE_PNG:
                             $watermarked_attachment_file = imagecreatefrompng(
-                                $this->context->showcase->attachments_uploads_path . '/' . $file_name
+                                $this->showcase->showcase->attachments_uploads_path . '/' . $file_name
                             );
                             break;
                     }
@@ -728,7 +728,7 @@ class AttachmentsManager
                         //write modified file
 
                         $source_attachment_file = fopen(
-                            $this->context->showcase->attachments_uploads_path . '/' . $file_name,
+                            $this->showcase->showcase->attachments_uploads_path . '/' . $file_name,
                             'w'
                         );
 
@@ -767,11 +767,11 @@ class AttachmentsManager
         hooksRun('attachment_upload_update', $this);
 
         if ($existing_attachment_id && $is_update) {
-            $this->context->attachments_repository->updateAttachment($this->insert_data, $existing_attachment_id);
+            $this->showcase->attachments_repository->updateAttachment($this->insert_data, $existing_attachment_id);
 
             $attachment_id = (int)$existing_attachment_id;
         } else {
-            $attachment_id = (int)$this->context->attachments_repository->insertAttachment($this->insert_data);
+            $attachment_id = (int)$this->showcase->attachments_repository->insertAttachment($this->insert_data);
         }
 
         $this->return_data['attachment_id'] = $attachment_id;
@@ -806,7 +806,7 @@ class AttachmentsManager
 
         $file_name = preg_replace('#/$#', '', $file_name);
 
-        $destination = $this->context->showcase->attachments_uploads_path . '/' . $uploads_path . '/' . $file_name;
+        $destination = $this->showcase->showcase->attachments_uploads_path . '/' . $uploads_path . '/' . $file_name;
 
         // A local file is copied: the importer keeps its own temporary copy until the import ends, and removes it then.
         $stored = !empty($file_data['local_file'])
@@ -817,11 +817,11 @@ class AttachmentsManager
             return ['error' => self::UPLOAD_ERROR_FAILED];
         }
 
-        my_chmod($this->context->showcase->attachments_uploads_path . '/' . $uploads_path . '/' . $file_name, '0644');
+        my_chmod($this->showcase->showcase->attachments_uploads_path . '/' . $uploads_path . '/' . $file_name, '0644');
 
         $this->return_data_file['file_name'] = $file_name;
 
-        $this->return_data_file['path'] = $this->context->showcase->attachments_uploads_path . '/' . $uploads_path;
+        $this->return_data_file['path'] = $this->showcase->showcase->attachments_uploads_path . '/' . $uploads_path;
 
         $this->return_data_file['type'] = $file_data['type'];
 

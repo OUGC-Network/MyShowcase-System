@@ -78,7 +78,7 @@ class ImportController extends BaseController
             return $this->formPage([$this->uploadErrorText(ImportUpload::REASON_TOO_LARGE)]);
         }
 
-        verify_post_check($this->context->mybb->get_input('my_post_key'));
+        verify_post_check($this->showcase->mybb->get_input('my_post_key'));
 
         $upload = new ImportUpload(ImportLimits::effectiveCap(), null);
 
@@ -93,7 +93,7 @@ class ImportController extends BaseController
                 $contents,
                 new XmlFile($library),
                 (string)($file['name'] ?? ''),
-                $this->context->mybb->get_input('action') === self::ACTION_VALIDATE
+                $this->showcase->mybb->get_input('action') === self::ACTION_VALIDATE
             );
         } catch (ImportUploadException $exception) {
             return $this->formPage([$this->uploadErrorText($exception->reason)]);
@@ -114,22 +114,22 @@ class ImportController extends BaseController
     {
         $this->verifyPassword();
 
-        if ($this->context->current_user->uid < 1 ||
-            !$this->context->current_user->hasPermission(UserPermissions::EntriesCanImport) ||
-            !$this->context->current_user->hasPermission(UserPermissions::EntriesCanPost)) {
+        if ($this->showcase->current_user->uid < 1 ||
+            !$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanImport) ||
+            !$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanPost)) {
             $this->errorNoPermission();
         }
 
-        $this->importer = new EntriesImporter($this->context);
+        $this->importer = new EntriesImporter($this->showcase);
 
         add_breadcrumb(
-            $this->context->showcase->name,
-            $this->context->routing->url(Routes::Main)
+            $this->showcase->showcase->name,
+            $this->showcase->routing->url(Routes::Main)
         );
 
-        $this->context->language->load('datahandler_myshowcase', false, true);
+        $this->showcase->language->load('datahandler_myshowcase', false, true);
 
-        if ($this->context->current_user->hasPermission(UserPermissions::MainRequireCaptcha)) {
+        if ($this->showcase->current_user->hasPermission(UserPermissions::MainRequireCaptcha)) {
             return self::PROBLEM_CAPTCHA;
         }
 
@@ -148,7 +148,7 @@ class ImportController extends BaseController
      */
     private function floodProblem(): ?string
     {
-        $seconds = (int)$this->context->showcase->import_export_flood_seconds;
+        $seconds = (int)$this->showcase->showcase->import_export_flood_seconds;
 
         if ($seconds <= 0) {
             return null;
@@ -160,23 +160,23 @@ class ImportController extends BaseController
             return null;
         }
 
-        return $this->context->language->sprintf(
-            $this->context->language->myshowcase_import_export_error_flood,
+        return $this->showcase->language->sprintf(
+            $this->showcase->language->myshowcase_import_export_error_flood,
             max(1, $seconds - (TIME_NOW - $last))
         );
     }
 
     private function lastImportTime(): int
     {
-        $query = $this->context->database->simple_select(
+        $query = $this->showcase->database->simple_select(
             'myshowcase_logs',
             'log_time',
-            "showcase_id='" . (int)$this->context->showcase->showcase_id . "' AND type_id='" .
-            EntriesImporter::LOG_TYPE_IMPORT . "' AND user_id='" . (int)$this->context->current_user->uid . "'",
+            "showcase_id='" . (int)$this->showcase->showcase->showcase_id . "' AND type_id='" .
+            EntriesImporter::LOG_TYPE_IMPORT . "' AND user_id='" . (int)$this->showcase->current_user->uid . "'",
             ['order_by' => 'log_time', 'order_dir' => 'DESC', 'limit' => 1]
         );
 
-        $time = $this->context->database->fetch_field($query, 'log_time');
+        $time = $this->showcase->database->fetch_field($query, 'log_time');
 
         return $time ? (int)strtotime($time . ' UTC') : 0;
     }
@@ -189,18 +189,18 @@ class ImportController extends BaseController
      */
     private function formPage(array $errors = [], ?ImportReport $report = null): string
     {
-        $this->context->render_manager->error_messages = array_merge(
-            $this->context->render_manager->error_messages,
+        $this->showcase->render_manager->error_messages = array_merge(
+            $this->showcase->render_manager->error_messages,
             $errors
         );
 
-        return $this->context->render_manager->templateGet('pageImport', [
+        return $this->showcase->render_manager->templateGet('pageImport', [
             'report' => $report === null ? null : $this->presentReport($report),
             'notes' => [
                 'size' => get_friendly_size(ImportLimits::effectiveCap()),
             ],
             'external_files' => ImportSettings::externalFilesEnabled(),
-            'url' => ['import_main' => $this->context->routing->url(Routes::ImportMain)],
+            'url' => ['import_main' => $this->showcase->routing->url(Routes::ImportMain)],
         ]);
     }
 
@@ -212,7 +212,7 @@ class ImportController extends BaseController
      */
     private function presentReport(ImportReport $report): array
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         $status = match ($report->status) {
             ImportReport::COMPLETED => $language->sprintf($language->myshowcase_import_export_report_completed, my_number_format($report->imported)),
@@ -257,7 +257,7 @@ class ImportController extends BaseController
      */
     private function problemText(string $code, array $args, string $prefix = 'myshowcase_import_export_problem_'): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         $key = $prefix . $code;
 
@@ -279,7 +279,7 @@ class ImportController extends BaseController
 
     private function uploadErrorText(string $reason): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         return match ($reason) {
             ImportUpload::REASON_NO_FILE => $language->myshowcase_import_export_upload_no_file,
@@ -298,13 +298,13 @@ class ImportController extends BaseController
 
     private function libraryProblemPage(string $problem): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         if ($problem === self::PROBLEM_CAPTCHA) {
             return $this->formPage([$language->myshowcase_import_export_error_captcha_group]);
         }
 
-        return $this->context->render_manager->templateGet('pageImportExportMissingLibrary', [
+        return $this->showcase->render_manager->templateGet('pageImportExportMissingLibrary', [
             'library_error' => $problem === PluginLibraryLoader::PROBLEM_VERSION
                 ? $language->sprintf(
                     $language->myshowcase_import_export_error_library_version,

@@ -9,7 +9,7 @@ use MyShowcase\Entity\CustomFieldEntity;
 use MyShowcase\Entity\EntryEntity;
 use MyShowcase\Enum\FieldDefaultTypes;
 use MyShowcase\Enum\FieldHtmlTypes;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\ExternalFileException;
 use MyShowcase\Util\ExternalFileLimits;
 use MyShowcase\Util\ExternalUrl;
@@ -41,7 +41,7 @@ class EntriesImporter
     /** type_id of the import rows of myshowcase_logs (0 entry, 1 comment, 2 attachment). */
     public const LOG_TYPE_IMPORT = 3;
 
-    public function __construct(private readonly ShowcaseContext $context)
+    public function __construct(private readonly Showcase $showcase)
     {
     }
 
@@ -59,7 +59,7 @@ class EntriesImporter
         $options = [];
         $lists = [];
 
-        foreach ($this->context->custom_fields_collection as $field) {
+        foreach ($this->showcase->custom_fields_collection as $field) {
             $known[] = $field->field_key;
 
             if (in_array($field->html_type, EntriesExporter::OPTION_HTML_TYPES, true)) {
@@ -91,7 +91,7 @@ class EntriesImporter
      */
     public function run(string $xml_text, XmlFile $xml_file, string $file_name, bool $validate_only = false): ImportReport
     {
-        $showcase_name = (string)$this->context->showcase->name;
+        $showcase_name = (string)$this->showcase->showcase->name;
 
         try {
             $data = $xml_file->read($xml_text);
@@ -109,16 +109,16 @@ class EntriesImporter
         $warnings = ImportFileCheck::warnings($data, ['collection_name' => $collection_name]);
 
         $problems = ImportFileCheck::problems($data, [
-            'route_identifier' => (string)$this->context->showcase->route_identifier,
+            'route_identifier' => (string)$this->showcase->showcase->route_identifier,
             'collection_name' => $collection_name,
             'known_keys' => $keys['known_keys'],
             'fillable_keys' => $keys['fillable_keys'],
             'file_keys' => $keys['file_keys'],
             'option_keys' => $keys['option_keys'],
             'list_keys' => $keys['list_keys'],
-            'maximum_entries' => (new EntriesExporter($this->context))->maximumEntries(),
-            'subject_enabled' => (bool)$this->context->showcase->entries_enable_subject,
-            'message_enabled' => (bool)$this->context->showcase->entries_enable_message,
+            'maximum_entries' => (new EntriesExporter($this->showcase))->maximumEntries(),
+            'subject_enabled' => (bool)$this->showcase->showcase->entries_enable_subject,
+            'message_enabled' => (bool)$this->showcase->showcase->entries_enable_message,
             'external_files' => ImportSettings::externalFilesEnabled(),
         ]);
 
@@ -126,7 +126,7 @@ class EntriesImporter
             return ImportReport::refused($file_name, $showcase_name, $problems, $warnings);
         }
 
-        $manager = $this->context->entries_manager;
+        $manager = $this->showcase->entries_manager;
 
         $entries = $data['entries'];
 
@@ -206,7 +206,7 @@ class EntriesImporter
                     $manager->allowedEntryInput($posted),
                     [
                         'entry_id' => $entry->entry_id,
-                        'user_id' => (int)$this->context->current_user->uid,
+                        'user_id' => (int)$this->showcase->current_user->uid,
                         'post_hash' => $batch_hash,
                     ],
                     ['status' => $status]
@@ -270,15 +270,15 @@ class EntriesImporter
      */
     private function write(array $validated, string $file_name, string $showcase_name, string $batch_hash, array $data, array $warnings): ImportReport
     {
-        $manager = $this->context->entries_manager;
+        $manager = $this->showcase->entries_manager;
 
-        $uploads = rtrim((string)$this->context->showcase->attachments_uploads_path, '/');
+        $uploads = rtrim((string)$this->showcase->showcase->attachments_uploads_path, '/');
 
         // The transaction keeps the files this import stores (a file and its thumbnail): rollback() and the shutdown guard
         // remove them, also when the request ends before COMMIT (decision D59).
         $transaction = new ImportTransaction(
-            $this->context->database,
-            (int)$this->context->showcase->showcase_id,
+            $this->showcase->database,
+            (int)$this->showcase->showcase->showcase_id,
             $batch_hash,
             SchemaManager::engine(),
             $uploads,
@@ -290,7 +290,7 @@ class EntriesImporter
             $transaction->begin();
 
             // The import's transaction covers the rows and the cache of the multiple-choice fields too (decision D188).
-            $this->context->entries_repository->setCallerTransaction(true);
+            $this->showcase->entries_repository->setCallerTransaction(true);
 
             foreach ($validated as $item) {
                 $manager->pending_file_counts = $item['counts'];
@@ -307,7 +307,7 @@ class EntriesImporter
 
                 foreach ($item['files'] as $file) {
                     // A new manager per file: the attachments manager keeps the data of the upload it made last.
-                    $result = (new AttachmentsManager($this->context))->uploadAttachment(
+                    $result = (new AttachmentsManager($this->showcase))->uploadAttachment(
                         [
                             'name' => $file['name'],
                             'type' => $file['mime'],
@@ -343,9 +343,9 @@ class EntriesImporter
             $this->logImport($file_name, count($validated), $data, $external);
 
             $transaction->commit();
-            $this->context->entries_repository->setCallerTransaction(false);
+            $this->showcase->entries_repository->setCallerTransaction(false);
         } catch (Throwable $exception) {
-            $this->context->entries_repository->setCallerTransaction(false);
+            $this->showcase->entries_repository->setCallerTransaction(false);
             $transaction->rollback();
 
             self::logWriteFailure($exception);
@@ -418,9 +418,9 @@ class EntriesImporter
 
         $values = is_array($raw['fields'] ?? null) ? $raw['fields'] : [];
 
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
-        foreach ($this->context->custom_fields_collection as $field) {
+        foreach ($this->showcase->custom_fields_collection as $field) {
             if ($field->html_type !== FieldHtmlTypes::File || !$field->canFill()) {
                 continue;
             }
@@ -442,7 +442,7 @@ class EntriesImporter
 
                 $result['errors'][] = $language->sprintf(
                     $language->myshowcase_datahandler_file_count_maximum,
-                    $this->context->entries_manager->fieldLabel($field),
+                    $this->showcase->entries_manager->fieldLabel($field),
                     (string)MultipleChoiceUtil::MAX_FILES
                 );
 
@@ -462,7 +462,7 @@ class EntriesImporter
                     // The message names the field and the file (the URL it was given), and the reason (batch S2, A.2)
                     $result['errors'][] = $language->sprintf(
                         $language->myshowcase_import_file_error,
-                        $this->context->entries_manager->fieldLabel($field),
+                        $this->showcase->entries_manager->fieldLabel($field),
                         $this->reasonText($exception->reason),
                         $text
                     );
@@ -472,7 +472,7 @@ class EntriesImporter
 
                 $result['files'][] = $file + [
                     'field_id' => $field_id,
-                    'definition' => $this->context->collection_fields[$field_id],
+                    'definition' => $this->showcase->collection_fields[$field_id],
                 ];
 
                 $result['counts'][$field_id] = ($result['counts'][$field_id] ?? 0) + 1;
@@ -491,7 +491,7 @@ class EntriesImporter
      */
     private function takeFile(string $text, CustomFieldEntity $field, ExternalFileTempArea $temp, ExternalFileBudget $budget): array
     {
-        $access = new AttachmentAccess($this->context);
+        $access = new AttachmentAccess($this->showcase);
 
         $url = ExternalUrl::parse($text, $access->ownPorts($text));
 
@@ -517,7 +517,7 @@ class EntriesImporter
                 throw new ExternalFileException('not_downloadable');
             }
 
-            $source = rtrim((string)$this->context->showcase->attachments_uploads_path, '/') . '/' . (string)$own['file_name'];
+            $source = rtrim((string)$this->showcase->showcase->attachments_uploads_path, '/') . '/' . (string)$own['file_name'];
 
             $path = $temp->newFile('.part');
 
@@ -559,7 +559,7 @@ class EntriesImporter
 
     private function reasonText(string $reason): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         return (string)($language->{'myshowcase_import_file_reason_' . $reason} ?? $language->myshowcase_import_file_reason_unknown);
     }
@@ -575,7 +575,7 @@ class EntriesImporter
     {
         $lookup = [];
 
-        foreach ($this->context->custom_fields_collection as $field) {
+        foreach ($this->showcase->custom_fields_collection as $field) {
             if (!in_array($field->html_type, EntriesExporter::OPTION_HTML_TYPES, true)) {
                 continue;
             }
@@ -622,13 +622,13 @@ class EntriesImporter
         $posted = self::optionPostedValue($token, (bool)$field->is_required, $lookup);
 
         if ($posted === null) {
-            $language = $this->context->language;
+            $language = $this->showcase->language;
 
             $errors[] = $language->sprintf(
                 $language->myshowcase_import_export_error_option_token,
                 $position,
                 $token,
-                $this->context->entries_manager->fieldLabel($field)
+                $this->showcase->entries_manager->fieldLabel($field)
             );
 
             return '';
@@ -660,13 +660,13 @@ class EntriesImporter
             }
 
             if (!isset($lookup[$token])) {
-                $language = $this->context->language;
+                $language = $this->showcase->language;
 
                 $errors[] = $language->sprintf(
                     $language->myshowcase_import_export_error_option_token,
                     $position,
                     $token,
-                    $this->context->entries_manager->fieldLabel($field)
+                    $this->showcase->entries_manager->fieldLabel($field)
                 );
 
                 return [];
@@ -716,7 +716,7 @@ class EntriesImporter
 
         $values = is_array($raw['fields'] ?? null) ? $raw['fields'] : [];
 
-        foreach ($this->context->custom_fields_collection as $field) {
+        foreach ($this->showcase->custom_fields_collection as $field) {
             if (!$field->canFill()) {
                 continue;
             }
@@ -792,7 +792,7 @@ class EntriesImporter
      */
     private function limitProblems(int $count): array
     {
-        $manager = $this->context->entries_manager;
+        $manager = $this->showcase->entries_manager;
 
         $limit = $manager->entryPostLimit();
 
@@ -845,11 +845,11 @@ class EntriesImporter
      */
     private function logImport(string $file_name, int $entries, array $data, int $external_files = 0): void
     {
-        $this->context->database->insert_query('myshowcase_logs', [
-            'showcase_id' => (int)$this->context->showcase->showcase_id,
+        $this->showcase->database->insert_query('myshowcase_logs', [
+            'showcase_id' => (int)$this->showcase->showcase->showcase_id,
             'type_id' => self::LOG_TYPE_IMPORT,
             'unique_id' => 0,
-            'user_id' => (int)$this->context->current_user->uid,
+            'user_id' => (int)$this->showcase->current_user->uid,
             'log_time' => gmdate('Y-m-d H:i:s', TIME_NOW),
             'log_data' => json_encode([
                 'file' => substr(basename($file_name), 0, 120),
@@ -863,9 +863,9 @@ class EntriesImporter
     private function collectionName(): string
     {
         $collection = collectionGet(
-            ["collection_id='" . (int)$this->context->showcase->collection_id . "'"],
+            ["collection_id='" . (int)$this->showcase->showcase->collection_id . "'"],
             ['name']
-        )[$this->context->showcase->collection_id] ?? [];
+        )[$this->showcase->showcase->collection_id] ?? [];
 
         return (string)($collection['name'] ?? '');
     }

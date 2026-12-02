@@ -6,20 +6,20 @@ namespace MyShowcase\Event\Listener;
 
 use MyShowcase\Enum\ContentTypes;
 use MyShowcase\Event\Event\EntryDeletedEvent;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Repository\SubscriptionsRepository;
 
 /** Deletes the subscriptions to a deleted entry. */
 readonly class EntryDeletedSubscriptionListener
 {
     public function __construct(
-        private ShowcaseContext $context,
+        private SubscriptionsRepository $subscriptions_repository,
     ) {
     }
 
     public function __invoke(EntryDeletedEvent $event): void
     {
         $subscriptions = iterator_to_array(
-            $this->context->subscriptions_repository->querySubscriptions(
+            $this->subscriptions_repository->querySubscriptions(
                 ["entry_id='{$event->getEntryID()}'"],
                 ['subscription_id', 'content_type']
             ),
@@ -27,7 +27,7 @@ readonly class EntryDeletedSubscriptionListener
         );
 
         foreach ($subscriptions as $subscription_data) {
-            $this->context->subscriptions_repository->deleteSubscription(
+            $this->subscriptions_repository->deleteSubscription(
                 (int)$subscription_data['subscription_id'],
                 (int)($subscription_data['content_type'] ?? ContentTypes::Entry)
             );

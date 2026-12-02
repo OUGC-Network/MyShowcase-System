@@ -151,13 +151,13 @@ function showcaseDelete(int $showcase_id): bool
     (new FoldersRepository($db))->deleteForShowcaseWithLock((int)$showcase_id);
 
     foreach (
-        array_column(iterator_to_array($showcase->context->permissions_repository->queryPermissions(query_fields: ['permission_id']), false), 'permission_id')
+        array_column(iterator_to_array($showcase->permissions_repository->queryPermissions(query_fields: ['permission_id']), false), 'permission_id')
         as $permission_id
     ) {
-        $showcase->context->permissions_repository->deletePermission((int)$permission_id);
+        $showcase->permissions_repository->deletePermission((int)$permission_id);
     }
 
-    $moderators_repository = $showcase->context->moderators_repository;
+    $moderators_repository = $showcase->moderators_repository;
 
     foreach ($moderators_repository->queryModerators() as $moderatorID => $moderatorData) {
         $moderators_repository->deleteModerator($moderatorID);
@@ -167,14 +167,14 @@ function showcaseDelete(int $showcase_id): bool
     // The repositories yield rows without keys.
     if (showcaseDataTableExists($showcase_id)) {
         foreach (
-            array_column(iterator_to_array($showcase->context->entries_repository->queryEntries(query_fields: ['entry_id']), false), 'entry_id')
+            array_column(iterator_to_array($showcase->entries_repository->queryEntries(query_fields: ['entry_id']), false), 'entry_id')
             as $entry_id
         ) {
-            $showcase->context->entries_manager->deleteEntry((int)$entry_id);
+            $showcase->entries_manager->deleteEntry((int)$entry_id);
         }
     }
 
-    $comments_repository = $showcase->context->comments_repository;
+    $comments_repository = $showcase->comments_repository;
 
     foreach (
         array_column(iterator_to_array($comments_repository->queryComments(query_fields: ['comment_data.comment_id']), false), 'comment_id')
@@ -183,7 +183,7 @@ function showcaseDelete(int $showcase_id): bool
         $comments_repository->deleteComment((int)$comment_id);
     }
 
-    $attachments_repository = $showcase->context->attachments_repository;
+    $attachments_repository = $showcase->attachments_repository;
 
     foreach (array_column(iterator_to_array($attachments_repository->queryAttachments(), false), 'attachment_id') as $attachment_id) {
         $attachments_repository->deleteAttachment((int)$attachment_id);

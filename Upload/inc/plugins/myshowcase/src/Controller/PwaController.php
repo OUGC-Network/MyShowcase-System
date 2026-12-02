@@ -6,7 +6,7 @@ namespace MyShowcase\Controller;
 
 use MyShowcase\Enum\Routes;
 use MyShowcase\Routing\Routing;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 
 use const MyShowcase\VERSION_CODE;
 
@@ -32,14 +32,14 @@ class PwaController
     ];
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
     ) {
     }
 
     /** The manifest: absolute start_url, scope and icon addresses, with the manifest media type. */
     public function manifest(): void
     {
-        $routing = $this->context->routing;
+        $routing = $this->showcase->routing;
 
         $icons = [];
 
@@ -47,7 +47,7 @@ class PwaController
             $icons[] = ['src' => $this->boardUrl($path), 'sizes' => $sizes, 'type' => 'image/png'];
         }
 
-        $name = trim((string)$this->context->showcase->name);
+        $name = trim((string)$this->showcase->showcase->name);
         $name = $name === '' ? 'MyShowcase' : $name;
 
         $document = [
@@ -91,7 +91,7 @@ class PwaController
         $this->send(
             'application/javascript; charset=utf-8',
             $script,
-            ['Service-Worker-Allowed: ' . $this->context->routing->boardFolder()]
+            ['Service-Worker-Allowed: ' . $this->showcase->routing->boardFolder()]
         );
     }
 
@@ -101,7 +101,7 @@ class PwaController
      */
     private function boardUrl(string $path): string
     {
-        $routing = $this->context->routing;
+        $routing = $this->showcase->routing;
 
         return Routing::originOf($routing->plainBase()) . rtrim($routing->boardFolder(), '/') . '/' . ltrim($path, '/');
     }

@@ -23,7 +23,6 @@ use MyShowcase\Controller\ImportController;
 use MyShowcase\Controller\PwaController;
 use MyShowcase\Enum\Routes;
 use MyShowcase\Showcase;
-use MyShowcase\ShowcaseContext;
 use MyShowcase\Util\StringUtil;
 use Symfony\Component\HttpFoundation\Request;
 use Symfony\Component\Routing\Generator\UrlGenerator;
@@ -34,8 +33,6 @@ use Symfony\Component\Routing\RouteCollection;
 
 class Routing
 {
-    private ?Showcase $showcase = null;
-
     private ?RouteCollection $routes = null;
 
     private ?RequestContext $routing_context = null;
@@ -43,20 +40,9 @@ class Routing
     private ?Request $request = null;
     private ?UrlMatcher $matcher = null;
 
-    private readonly Showcase $config;
-
     public function __construct(
-        public readonly ShowcaseContext $context,
-        //Showcase $showcase,
-        //private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
-        //private readonly MyBB $mybb,
-        //private readonly MyLanguage $language,
-        //private readonly EventDispatcher $event_dispatcher,
-    )
-    {
-        if ($this->showcase === null) {
-        }
-
+        private readonly Showcase $application,
+    ) {
         $this->setRoutes();
 
         $this->routing_context = new RequestContext();
@@ -87,7 +73,7 @@ class Routing
                 [
                     '_controller' => function (array $parameters): void {
                         output_page(
-                            (new EntriesController($this->context,))->main()
+                            (new EntriesController($this->application,))->main()
                         );
                     },
                 ],
@@ -105,10 +91,10 @@ class Routing
                 '/{showcase}/export',
                 [
                     '_controller' => function (array $parameters): void {
-                        $controller = new ExportController($this->context,);
+                        $controller = new ExportController($this->application,);
 
                         output_page(
-                            $this->context->mybb->request_method === 'post' ? $controller->create() : $controller->main()
+                            $this->application->mybb->request_method === 'post' ? $controller->create() : $controller->main()
                         );
                     },
                 ],
@@ -125,7 +111,7 @@ class Routing
                 '/{showcase}/export/{export_id}',
                 [
                     '_controller' => function (array $parameters): void {
-                        output_page((new ExportController($this->context,))->view((int)$parameters['export_id']));
+                        output_page((new ExportController($this->application,))->view((int)$parameters['export_id']));
                     },
                 ],
                 [
@@ -142,7 +128,7 @@ class Routing
                 '/{showcase}/export/{export_id}/download',
                 [
                     '_controller' => function (array $parameters): void {
-                        (new ExportController($this->context,))->download((int)$parameters['export_id']);
+                        (new ExportController($this->application,))->download((int)$parameters['export_id']);
                     },
                 ],
                 [
@@ -159,7 +145,7 @@ class Routing
                 '/{showcase}/export/{export_id}/delete',
                 [
                     '_controller' => function (array $parameters): void {
-                        (new ExportController($this->context,))->delete((int)$parameters['export_id']);
+                        (new ExportController($this->application,))->delete((int)$parameters['export_id']);
                     },
                 ],
                 [
@@ -177,10 +163,10 @@ class Routing
                 '/{showcase}/import',
                 [
                     '_controller' => function (array $parameters): void {
-                        $controller = new ImportController($this->context,);
+                        $controller = new ImportController($this->application,);
 
                         output_page(
-                            $this->context->mybb->request_method === 'post' ? $controller->submit() : $controller->main()
+                            $this->application->mybb->request_method === 'post' ? $controller->submit() : $controller->main()
                         );
                     },
                 ],
@@ -200,7 +186,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context,))->create(...$parameters)
+                            (new EntriesController($this->application,))->create(...$parameters)
                         );
                     },
                 ],
@@ -220,7 +206,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context,))->update(...$parameters)
+                            (new EntriesController($this->application,))->update(...$parameters)
                         );
                     },
                 ],
@@ -239,7 +225,7 @@ class Routing
                     '_controller' => function (array $parameters): void {
                         unset($parameters['showcase']);
 
-                        (new AttachmentsController($this->context, is_api_request: true))
+                        (new AttachmentsController($this->application, is_api_request: true))
                             ->uploadAttachment(...$parameters);
                     },
                 ],
@@ -260,7 +246,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context, is_api_request: true))->update(...$parameters)
+                            (new EntriesController($this->application, is_api_request: true))->update(...$parameters)
                         );
                     },
                 ],
@@ -279,7 +265,7 @@ class Routing
                     '_controller' => function (array $parameters): void {
                         unset($parameters['showcase']);
 
-                        (new AttachmentsController($this->context, is_api_request: true))
+                        (new AttachmentsController($this->application, is_api_request: true))
                             ->uploadAttachment(...$parameters);
                     },
                 ],
@@ -300,7 +286,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context,))->view(...$parameters)
+                            (new EntriesController($this->application,))->view(...$parameters)
                         );
                     },
                 ],
@@ -322,7 +308,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context, is_api_request: true))->view(...$parameters)
+                            (new EntriesController($this->application, is_api_request: true))->view(...$parameters)
                         );
                     },
                 ],
@@ -344,7 +330,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new CommentsController($this->context,))->create(...$parameters)
+                            (new CommentsController($this->application,))->create(...$parameters)
                         );
                     },
                 ],
@@ -364,7 +350,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new CommentsController($this->context,))->update(...$parameters)
+                            (new CommentsController($this->application,))->update(...$parameters)
                         );
                     },
                 ],
@@ -385,7 +371,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context, is_api_request: true))->view(...$parameters)
+                            (new EntriesController($this->application, is_api_request: true))->view(...$parameters)
                         );
                     },
                 ],
@@ -406,7 +392,7 @@ class Routing
                     '_controller' => function (array $parameters): void {
                         unset($parameters['showcase']);
 
-                        (new CommentsController($this->context,))->redirect(...$parameters);
+                        (new CommentsController($this->application,))->redirect(...$parameters);
                     },
                 ],
                 [
@@ -426,7 +412,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         // the download is answered by AttachmentsController::downloadAttachment(), which checks the viewer with AttachmentAccess::decide()
-                        (new AttachmentsController($this->context, is_api_request: true))
+                        (new AttachmentsController($this->application, is_api_request: true))
                             ->downloadAttachment(...$parameters);
                     },
                 ],
@@ -447,7 +433,7 @@ class Routing
                     '_controller' => function (array $parameters): void {
                         unset($parameters['showcase']);
 
-                        (new AttachmentsController($this->context, is_api_request: true))
+                        (new AttachmentsController($this->application, is_api_request: true))
                             ->viewThumbnail(...$parameters);
                     },
                 ],
@@ -467,7 +453,7 @@ class Routing
                 '/{showcase}/manifest.json',
                 [
                     '_controller' => function (array $parameters): void {
-                        (new PwaController($this->context,))->manifest();
+                        (new PwaController($this->application,))->manifest();
                     },
                 ],
                 [
@@ -483,7 +469,7 @@ class Routing
                 '/{showcase}/service-worker.js',
                 [
                     '_controller' => function (array $parameters): void {
-                        (new PwaController($this->context,))->serviceWorker();
+                        (new PwaController($this->application,))->serviceWorker();
                     },
                 ],
                 [
@@ -502,7 +488,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context,))->search(...$parameters)
+                            (new EntriesController($this->application,))->search(...$parameters)
                         );
                     },
                 ],
@@ -521,7 +507,7 @@ class Routing
                         unset($parameters['showcase']);
 
                         output_page(
-                            (new EntriesController($this->context,))->search(...$parameters)
+                            (new EntriesController($this->application,))->search(...$parameters)
                         );
                     },
                 ],
@@ -566,7 +552,7 @@ class Routing
     {
         $path = $this->generateUrl($name, $parameters);
 
-        if (self::linkFormOf($this->context) !== UrlMode::FORM_QUERY) {
+        if (self::linkFormOf($this->application) !== UrlMode::FORM_QUERY) {
             return $this->base() . $path;
         }
 
@@ -591,7 +577,7 @@ class Routing
             [$path, $query] = explode('?', $path, 2);
         }
 
-        $identifier = (string)$this->context->showcase->route_identifier;
+        $identifier = (string)$this->application->showcase->route_identifier;
         $rest = substr($path, strlen('/' . $identifier . '/'));
 
         // the route keeps its slashes and its encoding, as the path form has them; the router reads it back unchanged
@@ -602,11 +588,11 @@ class Routing
     }
 
     /** The form of the links of a showcase for the current request (decision D269): path, friendly or query. */
-    public static function linkFormOf(ShowcaseContext $context): string
+    public static function linkFormOf(Showcase $showcase): string
     {
         return UrlMode::linkForm(
-            (int)$context->showcase->url_mode,
-            (string)($context->mybb->settings['seourls'] ?? 'no'),
+            (int)$showcase->showcase->url_mode,
+            (string)($showcase->mybb->settings['seourls'] ?? 'no'),
             $_SERVER['SEO_SUPPORT'] ?? null,
             $_SERVER['SHOWCASE_SEO_SUPPORT'] ?? null
         );
@@ -614,7 +600,7 @@ class Routing
 
     public function generateUrl(string $name, array $parameters = []): string
     {
-        $parameters['showcase'] = $this->context->showcase->route_identifier;
+        $parameters['showcase'] = $this->application->showcase->route_identifier;
 
         $this->routing_context->setBaseUrl('/');
 
@@ -629,10 +615,10 @@ class Routing
     public function base(): string
     {
         return self::showcaseBase(
-            (string)$this->context->showcase->showcase_url,
-            (int)$this->context->showcase->url_mode,
-            (string)($this->context->mybb->settings['bburl'] ?? ''),
-            (string)($this->context->mybb->settings['seourls'] ?? 'no'),
+            (string)$this->application->showcase->showcase_url,
+            (int)$this->application->showcase->url_mode,
+            (string)($this->application->mybb->settings['bburl'] ?? ''),
+            (string)($this->application->mybb->settings['seourls'] ?? 'no'),
             $_SERVER['SEO_SUPPORT'] ?? null,
             $_SERVER['SHOWCASE_SEO_SUPPORT'] ?? null
         );
@@ -644,9 +630,9 @@ class Routing
     public function plainBase(): string
     {
         return self::showcaseBase(
-            (string)$this->context->showcase->showcase_url,
+            (string)$this->application->showcase->showcase_url,
             UrlMode::PLAIN,
-            (string)($this->context->mybb->settings['bburl'] ?? ''),
+            (string)($this->application->mybb->settings['bburl'] ?? ''),
             'no',
             null,
             null
@@ -660,9 +646,9 @@ class Routing
     public function friendlyBase(): string
     {
         return self::showcaseBase(
-            (string)$this->context->showcase->showcase_url,
+            (string)$this->application->showcase->showcase_url,
             UrlMode::FRIENDLY,
-            (string)($this->context->mybb->settings['bburl'] ?? ''),
+            (string)($this->application->mybb->settings['bburl'] ?? ''),
             'no',
             null,
             null
@@ -733,7 +719,7 @@ class Routing
     /** The board address (bburl) normalised: the base of the URLs that are not showcase links (D244). */
     public function boardBase(): string
     {
-        return self::normalizeUrl((string)($this->context->mybb->settings['bburl'] ?? ''));
+        return self::normalizeUrl((string)($this->application->mybb->settings['bburl'] ?? ''));
     }
 
     /**

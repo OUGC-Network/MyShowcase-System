@@ -44,13 +44,13 @@ function datahandler_user_delete_content(UserDataHandler &$dataHandler): UserDat
         $entry_ids = array_map(
             static fn(array $entry_data): int => (int)$entry_data['entry_id'],
             iterator_to_array(
-                $showcase->context->entries_repository->queryEntries(["user_id IN ('{$userIDs}')"], ['entry_id']),
+                $showcase->entries_repository->queryEntries(["user_id IN ('{$userIDs}')"], ['entry_id']),
                 false
             )
         );
 
         foreach ($entry_ids as $entry_id) {
-            $showcase->context->entries_manager->deleteEntry($entry_id);
+            $showcase->entries_manager->deleteEntry($entry_id);
         }
     }
 

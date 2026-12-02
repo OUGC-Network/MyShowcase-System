@@ -33,7 +33,7 @@ use MyShowcase\Enum\UserPermissions;
 use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Repository\EntriesRepository;
 use MyShowcase\Enum\Routes;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\SelectableLists;
 use Twig\Environment;
 use Twig\Error\LoaderError;
@@ -65,30 +65,30 @@ class RenderManager
     private readonly TemplateSelection $templateSelection;
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
     ) {
-        $this->templateSelection = new TemplateSelection($this->context);
+        $this->templateSelection = new TemplateSelection($this->showcase->mybb, $this->showcase->routing, $this->showcase->showcase);
         TemplateSelectionRegistry::set($this->templateSelection);
         $this->url_params['page'] = 1;
 
-        if ($this->context->mybb->get_input('page', MyBB::INPUT_INT) > 0) {
-            $this->url_params['page'] = $this->context->mybb->get_input('page', MyBB::INPUT_INT);
+        if ($this->showcase->mybb->get_input('page', MyBB::INPUT_INT) > 0) {
+            $this->url_params['page'] = $this->showcase->mybb->get_input('page', MyBB::INPUT_INT);
         }
 
-        if ($this->context->mybb->get_input('user_id', MyBB::INPUT_INT) > 0) {
-            $this->url_params['user_id'] = $this->context->mybb->get_input('user_id', MyBB::INPUT_INT);
+        if ($this->showcase->mybb->get_input('user_id', MyBB::INPUT_INT) > 0) {
+            $this->url_params['user_id'] = $this->showcase->mybb->get_input('user_id', MyBB::INPUT_INT);
         }
 
-        if ($this->context->mybb->get_input('unapproved', MyBB::INPUT_INT)) {
-            $this->url_params['unapproved'] = $this->context->mybb->get_input('unapproved', MyBB::INPUT_INT);
+        if ($this->showcase->mybb->get_input('unapproved', MyBB::INPUT_INT)) {
+            $this->url_params['unapproved'] = $this->showcase->mybb->get_input('unapproved', MyBB::INPUT_INT);
         }
 
-        $this->collection_display_fields = (new SelectableLists($this->context->language))->sortFieldsEntryList();
+        $this->collection_display_fields = (new SelectableLists($this->showcase->language))->sortFieldsEntryList();
 
         /**
          * @var CustomFieldEntity $field
          */
-        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+        foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
             if ($field->isViewableInMain()) {
                 $this->collection_display_fields[$field->field_key] = '';
             }
@@ -98,36 +98,36 @@ class RenderManager
         $this->collection_display_fields['subject'] = '';
         $this->collection_display_fields['comments'] = '';
 
-        $this->url_params['order_dir'] = $this->context->mybb->get_input('order_dir');
+        $this->url_params['order_dir'] = $this->showcase->mybb->get_input('order_dir');
 
         if (!in_array($this->url_params['order_dir'], [SortDirections::Ascending, SortDirections::Descending])) {
             unset($this->url_params['order_dir']);
         }
 
-        $this->url_params['order_by'] = $this->context->mybb->get_input('order_by');
+        $this->url_params['order_by'] = $this->showcase->mybb->get_input('order_by');
 
         if (!array_key_exists($this->url_params['order_by'], $this->collection_display_fields)) {
             unset($this->url_params['order_by']);
         }
 
-        if ($this->context->mybb->get_input('exact_match', MyBB::INPUT_INT) === 1) {
+        if ($this->showcase->mybb->get_input('exact_match', MyBB::INPUT_INT) === 1) {
             $this->url_params['exact_match'] = 1;
         }
 
-        if ($this->context->mybb->get_input('keywords') !== '') {
-            $this->url_params['keywords'] = $this->context->mybb->get_input('keywords');
+        if ($this->showcase->mybb->get_input('keywords') !== '') {
+            $this->url_params['keywords'] = $this->showcase->mybb->get_input('keywords');
         }
 
-        if ($this->context->mybb->get_input('threaded', MyBB::INPUT_INT) === 1) {
+        if ($this->showcase->mybb->get_input('threaded', MyBB::INPUT_INT) === 1) {
             $this->url_params['threaded'] = 1;
         }
 
         $this->url_params['threshold'] = array_filter(
-            array_map('intval', $this->context->mybb->get_input('threshold', MyBB::INPUT_ARRAY))
+            array_map('intval', $this->showcase->mybb->get_input('threshold', MyBB::INPUT_ARRAY))
         );
 
-        if (!empty($this->context->mybb->input['highlight'])) {
-            $this->url_params['threshold'] = trim($this->context->mybb->get_input('highlight'));
+        if (!empty($this->showcase->mybb->input['highlight'])) {
+            $this->url_params['threshold'] = trim($this->showcase->mybb->get_input('highlight'));
         }
 
         if (empty($this->url_params['threshold'])) {
@@ -164,29 +164,29 @@ class RenderManager
         $this->template_context = array_merge_recursive([
             'showcase' => [
                 'collection_display_fields' => $this->collection_display_fields,
-                'custom_fields_collection' => $this->context->custom_fields_collection,
+                'custom_fields_collection' => $this->showcase->custom_fields_collection,
                 'version' => DEBUG ? TIME_NOW : VERSION_CODE,
             ],
             'meta' => [
                 'page' => [],
             ],
             'url' => [
-                'showcase_assets' => $this->context->routing->boardBase(),
-                'main' => $this->context->routing->url(Routes::Main),
+                'showcase_assets' => $this->showcase->routing->boardBase(),
+                'main' => $this->showcase->routing->url(Routes::Main),
                 // the showcase's base (absolute) for the scripts that need it (decision D244)
-                'base' => $this->context->routing->base(),
+                'base' => $this->showcase->routing->base(),
                 // the manifest through the builder; the worker in query string form whatever the link setting (decision D309)
-                'manifest' => $this->context->routing->url(Routes::Manifest),
-                'service_worker' => $this->context->routing->queryUrl(Routes::ServiceWorker),
-                'board_folder' => $this->context->routing->boardFolder(),
+                'manifest' => $this->showcase->routing->url(Routes::Manifest),
+                'service_worker' => $this->showcase->routing->queryUrl(Routes::ServiceWorker),
+                'board_folder' => $this->showcase->routing->boardFolder(),
             ],
         ],
             array_merge([
-                'config' => $this->context->showcase,
+                'config' => $this->showcase->showcase,
                 'current_page' => $this->url_params['page'],
-                'current_user' => $this->context->current_user,
+                'current_user' => $this->showcase->current_user,
                 'url_params' => $this->url_params,
-                'permissions' => $this->context->current_user->getPermissions(),
+                'permissions' => $this->showcase->current_user->getPermissions(),
                 'error_messages' => empty($this->error_messages) ? '' : inline_error(
                     $this->error_messages
                 ),
@@ -217,7 +217,7 @@ class RenderManager
         if ($titles_cache === null) {
             $titles_cache = [];
 
-            foreach ((array)$this->context->mybb->cache->read('usertitles') as $title) {
+            foreach ((array)$this->showcase->mybb->cache->read('usertitles') as $title) {
                 if (!empty($title)) {
                     $titles_cache[(int)$title['posts']] = $title;
                 }
@@ -242,9 +242,9 @@ class RenderManager
         if ($user_ignored_objects === null) {
             $user_ignored_objects = [];
 
-            if ($this->context->current_user->uid > 0 && !empty($this->context->mybb->user['ignorelist'])) {
+            if ($this->showcase->current_user->uid > 0 && !empty($this->showcase->mybb->user['ignorelist'])) {
                 $user_ignored_objects = array_filter(
-                    array_flip(explode(',', $this->context->mybb->user['ignorelist']))
+                    array_flip(explode(',', $this->showcase->mybb->user['ignorelist']))
                 );
             }
         }
@@ -254,10 +254,10 @@ class RenderManager
         } elseif ($post_type === ContentTypes::Comment && $comment->user_id) {
             $this->user_id = $comment->user_id;
         } else {
-            $this->user_id = $this->context->current_user->uid;
+            $this->user_id = $this->showcase->current_user->uid;
         }
 
-        if (!$this->context->users_manager->getUserByID($this->user_id)) {
+        if (!$this->showcase->users_manager->getUserByID($this->user_id)) {
             $user_row = get_user($this->user_id);
 
             // An author who was deleted shows as a guest.
@@ -272,18 +272,18 @@ class RenderManager
                 ];
             }
 
-            if (!$this->context->users_manager->getUserByID($this->user_id)) {
-                $this->context->users_manager->addUser($user_row);
+            if (!$this->showcase->users_manager->getUserByID($this->user_id)) {
+                $this->showcase->users_manager->addUser($user_row);
             }
         }
 
-        $this->user_data = $this->context->users_manager->getUserByID($this->user_id);
+        $this->user_data = $this->showcase->users_manager->getUserByID($this->user_id);
 
         hooksRun('render_build_entry_comment_start', $this);
 
-        $entry_moderator = $this->context->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES);
+        $entry_moderator = $this->showcase->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES);
 
-        $comment_moderator = $this->context->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_COMMENTS);
+        $comment_moderator = $this->showcase->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_COMMENTS);
 
         $templatesContext = [
             'entry_data' => $entry,
@@ -312,12 +312,12 @@ class RenderManager
         ];
 
         // todo, add showcase setting to enable/disable post icons
-        if ($post_type === ContentTypes::Entry && $this->context->showcase->entries_allow_post_icons ||
-            $post_type === ContentTypes::Comment && $this->context->showcase->comments_allow_post_icons) {
-            $templatesContext['icons_cache'] = (array)$this->context->mybb->cache->read('posticons');
+        if ($post_type === ContentTypes::Entry && $this->showcase->showcase->entries_allow_post_icons ||
+            $post_type === ContentTypes::Comment && $this->showcase->showcase->comments_allow_post_icons) {
+            $templatesContext['icons_cache'] = (array)$this->showcase->mybb->cache->read('posticons');
         }
 
-        if ($this->context->showcase->entries_enable_subject) {
+        if ($this->showcase->showcase->entries_enable_subject) {
             $entry->subject = postParser()->parse_badwords($entry->subject);
 
             if (isset($this->url_params['keywords'])) {
@@ -339,7 +339,7 @@ class RenderManager
 
         // todo, will be empty when preview a new entry/comment
         if (!empty($entry->public_id)) {
-            $templatesContext['url']['entry'] = $this->context->routing->url(
+            $templatesContext['url']['entry'] = $this->showcase->routing->url(
                 Routes::EntryView,
                 [
                     'entry_public_id' => $entry->public_id,
@@ -347,7 +347,7 @@ class RenderManager
                 ]
             );
 
-            $templatesContext['url']['entry_api'] = $this->context->routing->url(
+            $templatesContext['url']['entry_api'] = $this->showcase->routing->url(
                 Routes::EntryViewApi,
                 [
                     'entry_public_id' => $entry->public_id,
@@ -359,11 +359,11 @@ class RenderManager
         if ($entry->entry_id) {
             $where_clauses = ["entry_id='{$entry->entry_id}'"];
         } else {
-            $where_clauses = ["post_hash='{$this->context->database->escape_string((string)$entry->post_hash)}'"];
+            $where_clauses = ["post_hash='{$this->showcase->database->escape_string((string)$entry->post_hash)}'"];
         }
 
         foreach (
-            $this->context->attachments_repository->queryAttachments(
+            $this->showcase->attachments_repository->queryAttachments(
                 $where_clauses,// no status clause: buildAttachments() decides who sees each one (decision P6)
                 [
                     'attachment_id',
@@ -389,15 +389,15 @@ class RenderManager
                 ],
             ) as $attachment_id => $attachment_data
         ) {
-            $this->context->attachments_manager->addAttachment($attachment_data);
+            $this->showcase->attachments_manager->addAttachment($attachment_data);
         }
 
         if ($entry === false) {
-            $entry = $this->context->entries_manager->generateEntry($this->context->mybb->input);
+            $entry = $this->showcase->entries_manager->generateEntry($this->showcase->mybb->input);
         }
 
         foreach (
-            $this->context->attachments_manager->getAttachments()->filter(
+            $this->showcase->attachments_manager->getAttachments()->filter(
                 function (AttachmentEntity $attachment) use ($entry, $comment): bool {
                     return $attachment->entry_id === $entry->entry_id && (
                             $comment === null || $attachment->comment_id === $comment->comment_id);
@@ -411,13 +411,13 @@ class RenderManager
                     'is_image',
                     str_starts_with($attachment_data->mime_type, 'image/')
                 )
-                ->setExtraData('icon', \MyShowcase\Routing\Routing::iconMarkup((string)get_attachment_icon($attachment_data->attachment_name), (string)$this->context->mybb->settings['bburl'], (string)$this->context->mybb->get_asset_url('')));
+                ->setExtraData('icon', \MyShowcase\Routing\Routing::iconMarkup((string)get_attachment_icon($attachment_data->attachment_name), (string)$this->showcase->mybb->settings['bburl'], (string)$this->showcase->mybb->get_asset_url('')));
 
-            $attachment_data->has_thumbnail = !empty($attachment_data->thumbnail_name) && $this->context->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails;
+            $attachment_data->has_thumbnail = !empty($attachment_data->thumbnail_name) && $this->showcase->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails;
 
             $attachment_data->setExtraData(
                 'url',
-                $this->context->routing->url(
+                $this->showcase->routing->url(
                     Routes::AttachmentDownload,
                     [
                         'attachment_public_id' => $attachment_data->public_id,
@@ -429,7 +429,7 @@ class RenderManager
             if ($attachment_data->has_thumbnail) {
                 $attachment_data->setExtraData(
                     'url_thumbnail',
-                    $this->context->routing->url(
+                    $this->showcase->routing->url(
                         Routes::AttachmentThumbnail,
                         [
                             'attachment_public_id' => $attachment_data->public_id,
@@ -445,8 +445,8 @@ class RenderManager
         }
 
         if ($post_type === ContentTypes::Entry) {
-            if ($this->context->showcase->attachments_allow_in_entries &&
-                $this->context->current_user->hasPermission(UserPermissions::AttachmentsCanView)) {
+            if ($this->showcase->showcase->attachments_allow_in_entries &&
+                $this->showcase->current_user->hasPermission(UserPermissions::AttachmentsCanView)) {
                 $templatesContext['entry_attachments'] = $this->buildAttachments(
                     $entry,
                     $entry->getAttachments()->filter(
@@ -456,7 +456,7 @@ class RenderManager
                 );
             }
         } elseif (!$this->is_preview) {
-            $templatesContext['url']['comment'] = $this->context->routing->url(
+            $templatesContext['url']['comment'] = $this->showcase->routing->url(
                 Routes::CommentView,
                 [
                     'comment_public_id' => $comment->public_id
@@ -473,7 +473,7 @@ class RenderManager
 
         $templatesContext['user_permissions'] = &$user_permissions;
 
-        $userName = htmlspecialchars_uni($this->user_data->username ?? $this->context->language->guest);
+        $userName = htmlspecialchars_uni($this->user_data->username ?? $this->showcase->language->guest);
 
         $userNameFormatted = format_name(
             $userName,
@@ -484,14 +484,14 @@ class RenderManager
         $templatesContext['user_avatar'] = '';
 
         if ((
-                $post_type === ContentTypes::Entry && $this->context->showcase->entries_display_avatars ||
-                $post_type === ContentTypes::Comment && $this->context->showcase->comments_display_avatars
+                $post_type === ContentTypes::Entry && $this->showcase->showcase->entries_display_avatars ||
+                $post_type === ContentTypes::Comment && $this->showcase->showcase->comments_display_avatars
             ) &&
             (
                 isset($this->user_data->avatar) &&
-                isset($this->context->mybb->user['showavatars']) &&
-                !empty($this->context->mybb->user['showavatars']) ||
-                !$this->context->current_user->uid
+                isset($this->showcase->mybb->user['showavatars']) &&
+                !empty($this->showcase->mybb->user['showavatars']) ||
+                !$this->showcase->current_user->uid
             )) {
             $templatesContext['user_avatar'] = $userAvatar = format_avatar(
                 $this->user_data->avatar,
@@ -521,75 +521,75 @@ class RenderManager
         $templatesContext['userOnlineStatus'] = 'offline';
 
         if (isset($userData['lastactive'])) {
-            if ($userData['lastactive'] > TIME_NOW - $this->context->mybb->settings['wolcutoff'] &&
-                (empty($userData['invisible']) || !empty($this->context->mybb->usergroup['canviewwolinvis'])) &&
+            if ($userData['lastactive'] > TIME_NOW - $this->showcase->mybb->settings['wolcutoff'] &&
+                (empty($userData['invisible']) || !empty($this->showcase->mybb->usergroup['canviewwolinvis'])) &&
                 (int)$userData['lastvisit'] !== (int)$userData['lastactive']) {
                 $templatesContext['userOnlineStatus'] = 'online';
-            } elseif (!empty($userData['away']) && !empty($this->context->mybb->settings['allowaway'])) {
+            } elseif (!empty($userData['away']) && !empty($this->showcase->mybb->settings['allowaway'])) {
                 $templatesContext['userOnlineStatus'] = 'away';
             }
         }
 
-        $userCanUpdateEntries = $this->user_id === $this->context->current_user->uid && $this->context->current_user->hasPermission(
+        $userCanUpdateEntries = $this->user_id === $this->showcase->current_user->uid && $this->showcase->current_user->hasPermission(
                 UserPermissions::EntriesCanUpdate
             );
 
-        $userCanSoftDeleteEntries = $this->user_id === $this->context->current_user->uid && $this->context->current_user->hasPermission(
+        $userCanSoftDeleteEntries = $this->user_id === $this->showcase->current_user->uid && $this->showcase->current_user->hasPermission(
                 UserPermissions::EntriesCanDelete
             );
 
-        $userCanUpdateComments = $this->user_id === $this->context->current_user->uid && $this->context->current_user->hasPermission(
+        $userCanUpdateComments = $this->user_id === $this->showcase->current_user->uid && $this->showcase->current_user->hasPermission(
                 UserPermissions::CommentsCanUpdate
             );
 
-        $userCanSoftDeleteComments = $this->user_id === $this->context->current_user->uid && $this->context->current_user->hasPermission(
+        $userCanSoftDeleteComments = $this->user_id === $this->showcase->current_user->uid && $this->showcase->current_user->hasPermission(
                 UserPermissions::CommentsCanDelete
             );
 
         if (!$this->is_preview && $post_type === ContentTypes::Entry && $entry->entry_id && ($entry_moderator || $userCanUpdateEntries)) {
-            $templatesContext['url']['update'] = $this->context->routing->url(
+            $templatesContext['url']['update'] = $this->showcase->routing->url(
                 Routes::EntryUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                 ]
             );
 
-            $templatesContext['url']['update_api'] = $this->context->routing->url(
+            $templatesContext['url']['update_api'] = $this->showcase->routing->url(
                 Routes::EntryUpdateApi,
                 [
                     'entry_public_id' => $entry->public_id,
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
 
-            $templatesContext['url']['soft_delete'] = $this->context->routing->url(
+            $templatesContext['url']['soft_delete'] = $this->showcase->routing->url(
                 Routes::EntryUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'delete' => 1,
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
 
-            $templatesContext['url']['delete'] = $this->context->routing->url(
+            $templatesContext['url']['delete'] = $this->showcase->routing->url(
                 Routes::EntryUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'delete' => 2,
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
 
-            $templatesContext['url']['restore'] = $this->context->routing->url(
+            $templatesContext['url']['restore'] = $this->showcase->routing->url(
                 Routes::EntryUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'action' => 'restore',
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
         } elseif (!$this->is_preview && $post_type === ContentTypes::Comment && $comment->comment_id && ($comment_moderator || $userCanUpdateComments)) {
-            $templatesContext['url']['update'] = $this->context->routing->url(
+            $templatesContext['url']['update'] = $this->showcase->routing->url(
                 Routes::CommentUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
@@ -597,46 +597,46 @@ class RenderManager
                 ]
             );
 
-            $templatesContext['url']['soft_delete'] = $this->context->routing->url(
+            $templatesContext['url']['soft_delete'] = $this->showcase->routing->url(
                 Routes::CommentUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'comment_public_id' => $comment->public_id,
                     'delete' => 1,
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
 
-            $templatesContext['url']['delete'] = $this->context->routing->url(
+            $templatesContext['url']['delete'] = $this->showcase->routing->url(
                 Routes::CommentUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'comment_public_id' => $comment->public_id,
                     'delete' => 2,
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
 
-            $templatesContext['url']['restore'] = $this->context->routing->url(
+            $templatesContext['url']['restore'] = $this->showcase->routing->url(
                 Routes::CommentUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
                     'comment_public_id' => $comment->public_id,
                     'action' => 'restore',
-                    'my_post_key' => $this->context->mybb->post_code,
+                    'my_post_key' => $this->showcase->mybb->post_code,
                 ]
             );
         }
 
-        if (!empty($this->context->mybb->settings['enablewarningsystem']) &&
+        if (!empty($this->showcase->mybb->settings['enablewarningsystem']) &&
             !empty($user_permissions['canreceivewarnings']) &&
-            (!empty($this->context->mybb->usergroup['canwarnusers']) || ($this->context->current_user->uid === $this->user_id && !empty($this->context->mybb->settings['canviewownwarning'])))) {
-            if ($this->context->mybb->settings['maxwarningpoints'] < 1) {
-                $this->context->mybb->settings['maxwarningpoints'] = 10;
+            (!empty($this->showcase->mybb->usergroup['canwarnusers']) || ($this->showcase->current_user->uid === $this->user_id && !empty($this->showcase->mybb->settings['canviewownwarning'])))) {
+            if ($this->showcase->mybb->settings['maxwarningpoints'] < 1) {
+                $this->showcase->mybb->settings['maxwarningpoints'] = 10;
             }
 
             $warningLevel = round(
-                $this->user_data->warningpoints / $this->context->mybb->settings['maxwarningpoints'] * 100
+                $this->user_data->warningpoints / $this->showcase->mybb->settings['maxwarningpoints'] * 100
             );
 
             if ($warningLevel > 100) {
@@ -646,7 +646,7 @@ class RenderManager
             $warningLevel = get_colored_warning_level($warningLevel);
 
             // If we can warn them, it's not the same person, and we're in a PM or a post.
-            if (!empty($this->context->mybb->usergroup['canwarnusers']) && $this->user_id !== $this->context->current_user->uid) {
+            if (!empty($this->showcase->mybb->usergroup['canwarnusers']) && $this->user_id !== $this->showcase->current_user->uid) {
                 $templatesContext['show_warn_button'] = true;
 
                 $warningUrl = "warnings.php?uid={$this->user_id}";
@@ -654,25 +654,25 @@ class RenderManager
                 $warningUrl = 'usercp.php';
             }
 
-            if ($post_type === ContentTypes::Entry && $this->context->showcase->entries_display_group_image ||
-                $post_type === ContentTypes::Comment && $this->context->showcase->comments_display_group_image) {
+            if ($post_type === ContentTypes::Entry && $this->showcase->showcase->entries_display_group_image ||
+                $post_type === ContentTypes::Comment && $this->showcase->showcase->comments_display_group_image) {
             }
         }
 
-        if (($post_type === ContentTypes::Entry && $this->context->showcase->entries_display_signatures ||
-                $post_type === ContentTypes::Comment && $this->context->showcase->comments_display_signatures) &&
+        if (($post_type === ContentTypes::Entry && $this->showcase->showcase->entries_display_signatures ||
+                $post_type === ContentTypes::Comment && $this->showcase->showcase->comments_display_signatures) &&
             $this->user_data->username &&
             $this->user_data->signature &&
-            (!$this->context->current_user->uid || !empty($this->context->mybb->user['showsigs'])) &&
+            (!$this->showcase->current_user->uid || !empty($this->showcase->mybb->user['showsigs'])) &&
             (!$this->user_data->suspendsignature || $this->user_data->suspendsignature && $this->user_data->suspendsigtime && $this->user_data->suspendsigtime < TIME_NOW) &&
             !empty($user_permissions['canusesig']) &&
             (empty($user_permissions['canusesigxposts']) || $user_permissions['canusesigxposts'] > 0 && $this->user_data->postnum > $user_permissions['canusesigxposts']) &&
-            !is_member($this->context->mybb->settings['hidesignatures'])) {
+            !is_member($this->showcase->mybb->settings['hidesignatures'])) {
             $parser_options = [
-                'allow_html' => !empty($this->context->mybb->settings['sightml']),
-                'allow_mycode' => !empty($this->context->mybb->settings['sigmycode']),
-                'allow_smilies' => !empty($this->context->mybb->settings['sigsmilies']),
-                'allow_imgcode' => !empty($this->context->mybb->settings['sigimgcode']),
+                'allow_html' => !empty($this->showcase->mybb->settings['sightml']),
+                'allow_mycode' => !empty($this->showcase->mybb->settings['sigmycode']),
+                'allow_smilies' => !empty($this->showcase->mybb->settings['sigsmilies']),
+                'allow_imgcode' => !empty($this->showcase->mybb->settings['sigimgcode']),
                 'me_username' => $this->user_data->username
             ];
 
@@ -680,7 +680,7 @@ class RenderManager
                 $parser_options['nofollow_on'] = true;
             }
 
-            if ($this->context->current_user->uid && empty($this->context->mybb->user['showimages']) || empty($this->context->mybb->settings['guestimages']) && !$this->context->current_user->uid) {
+            if ($this->showcase->current_user->uid && empty($this->showcase->mybb->user['showimages']) || empty($this->showcase->mybb->settings['guestimages']) && !$this->showcase->current_user->uid) {
                 $parser_options['allow_imgcode'] = false;
             }
 
@@ -700,7 +700,7 @@ class RenderManager
         }
 
         if ($this->user_data->website &&
-            !is_member($this->context->mybb->settings['hidewebsite']) &&
+            !is_member($this->showcase->mybb->settings['hidewebsite']) &&
             !empty($user_permissions['canchangewebsite'])) {
             $userWebsite = htmlspecialchars_uni($this->user_data->website);
         }
@@ -712,19 +712,19 @@ class RenderManager
             $templatesContext['show_purge_spammer_button'] = true;
         }
 
-        $query = $this->context->database->simple_select(
+        $query = $this->showcase->database->simple_select(
             'reportedcontent',
             'uid'
         );
 
         $reportUserIDs = [];
 
-        while ($reportData = $this->context->database->fetch_array($query)) {
+        while ($reportData = $this->showcase->database->fetch_array($query)) {
             $reportUserIDs[] = (int)$reportData['uid'];
         }
 
         if (!in_array(
-                $this->context->current_user->uid,
+                $this->showcase->current_user->uid,
                 $reportUserIDs
             ) && !empty($user_permissions['canbereported'])) {
             $templatesContext['show_report_button'] = true;
@@ -738,7 +738,7 @@ class RenderManager
 
         if (!$this->is_preview && $post_type === ContentTypes::Entry && $entry->entry_id && ($entry_moderator || $userCanSoftDeleteEntries)) {
             if ($entry_moderator && $postStatus === ContentStatuses::AwaitingApproval) {
-                $approveUrl = $this->context->routing->url(
+                $approveUrl = $this->showcase->routing->url(
                     Routes::EntryUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -746,7 +746,7 @@ class RenderManager
                     ]
                 );
             } elseif ($entry_moderator && $postStatus === ContentStatuses::VisibleApproved) {
-                $unapproveUrl = $this->context->routing->url(
+                $unapproveUrl = $this->showcase->routing->url(
                     Routes::EntryUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -756,7 +756,7 @@ class RenderManager
             }
 
             if ($entry_moderator && $postStatus === ContentStatuses::SoftDeleted) {
-                $restoreUrl = $this->context->routing->url(
+                $restoreUrl = $this->showcase->routing->url(
                     Routes::EntryUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -764,7 +764,7 @@ class RenderManager
                     ]
                 );
             } elseif ($postStatus === ContentStatuses::VisibleApproved && $userCanSoftDeleteEntries) {
-                $softDeleteUrl = $this->context->routing->url(
+                $softDeleteUrl = $this->showcase->routing->url(
                     Routes::EntryUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -775,7 +775,7 @@ class RenderManager
 
             //only mods, original author (if allowed) or owner (if allowed) can delete entries
             if ($entry_moderator) {
-                $deleteUrl = $this->context->routing->url(
+                $deleteUrl = $this->showcase->routing->url(
                     Routes::EntryUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -785,7 +785,7 @@ class RenderManager
             }
         } elseif (!$this->is_preview && $post_type === ContentTypes::Comment && $comment->comment_id && ($comment_moderator || $userCanSoftDeleteComments)) {
             if ($comment_moderator && $postStatus === ContentStatuses::AwaitingApproval) {
-                $templatesContext['url_comment_approve'] = $this->context->routing->url(
+                $templatesContext['url_comment_approve'] = $this->showcase->routing->url(
                         Routes::CommentView,
                         array_merge($this->url_params, [
                             'entry_public_id' => $entry->public_id,
@@ -795,7 +795,7 @@ class RenderManager
                         ])
                     );
             } elseif ($comment_moderator && $postStatus === ContentStatuses::VisibleApproved) {
-                $templatesContext['url_comment_unapprove'] = $this->context->routing->url(
+                $templatesContext['url_comment_unapprove'] = $this->showcase->routing->url(
                     Routes::CommentUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -806,7 +806,7 @@ class RenderManager
             }
 
             if ($comment_moderator && $postStatus === ContentStatuses::SoftDeleted) {
-                $templatesContext['url_comment_restore'] = $this->context->routing->url(
+                $templatesContext['url_comment_restore'] = $this->showcase->routing->url(
                     Routes::CommentUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -815,7 +815,7 @@ class RenderManager
                     ]
                 );
             } elseif ($postStatus === ContentStatuses::VisibleApproved) {
-                $templatesContext['url_comment_soft_delete'] = $this->context->routing->url(
+                $templatesContext['url_comment_soft_delete'] = $this->showcase->routing->url(
                     Routes::CommentUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -827,7 +827,7 @@ class RenderManager
 
             //only mods, original author (if allowed) or owner (if allowed) can delete comments
             if ($comment_moderator) {
-                $templatesContext['url_comment_delete'] = $this->context->routing->url(
+                $templatesContext['url_comment_delete'] = $this->showcase->routing->url(
                     Routes::CommentUpdate,
                     [
                         'entry_public_id' => $entry->public_id,
@@ -838,16 +838,16 @@ class RenderManager
             }
         }
 
-        if ($this->context->mybb->settings['enablereputation'] && (
-                $post_type === ContentTypes::Entry && $this->context->showcase->entries_display_details ||
-                $post_type === ContentTypes::Comment && $this->context->showcase->comments_display_details
+        if ($this->showcase->mybb->settings['enablereputation'] && (
+                $post_type === ContentTypes::Entry && $this->showcase->showcase->entries_display_details ||
+                $post_type === ContentTypes::Comment && $this->showcase->showcase->comments_display_details
             )) {
             $userRegistrationDate = my_date(
-                $this->context->mybb->settings['regdateformat'],
+                $this->showcase->mybb->settings['regdateformat'],
                 $this->user_data->regdate ?? 0
             );
 
-            if (!empty($groupPermissions['usereputationsystem']) && !empty($this->context->mybb->settings->entries_display_reputations)) {
+            if (!empty($groupPermissions['usereputationsystem']) && !empty($this->showcase->mybb->settings->entries_display_reputations)) {
                 $userReputation = get_reputation($this->user_data->reputation, $this->user_id);
             }
         }
@@ -868,13 +868,13 @@ class RenderManager
                 ContentTypes::Comment && $postStatus === ContentStatuses::SoftDeleted
             )) {
             if (ContentTypes::Entry) {
-                $deletedMessage = $this->context->language->sprintf(
-                    $this->context->language->myshowcase_entry_deleted_message,
+                $deletedMessage = $this->showcase->language->sprintf(
+                    $this->showcase->language->myshowcase_entry_deleted_message,
                     $userName
                 );
             } else {
-                $deletedMessage = $this->context->language->sprintf(
-                    $this->context->language->myshowcase_comment_deleted_message,
+                $deletedMessage = $this->showcase->language->sprintf(
+                    $this->showcase->language->myshowcase_comment_deleted_message,
                     $userName
                 );
             }
@@ -885,19 +885,19 @@ class RenderManager
         }
 
         // Is the user (not moderator) logged in and have unapproved posts?
-        if (!$this->is_preview && ($this->context->current_user->uid &&
+        if (!$this->is_preview && ($this->showcase->current_user->uid &&
                 (
                     $post_type === ContentTypes::Entry && $postStatus === ContentStatuses::AwaitingApproval ||
                     $post_type === ContentTypes::Comment && $postStatus === ContentStatuses::AwaitingApproval
                 ) &&
-                $this->user_id === $this->context->current_user->uid &&
+                $this->user_id === $this->showcase->current_user->uid &&
                 !(
                     $post_type === ContentTypes::Entry && $entry_moderator ||
                     $post_type === ContentTypes::Comment && $comment_moderator
                 ))) {
             $templatesContext['is_ignored'] = true;
 
-            $templatesContext['ignored_message'] = $this->context->language->myshowcase_view_entry_under_moderation;
+            $templatesContext['ignored_message'] = $this->showcase->language->myshowcase_view_entry_under_moderation;
 
             $templatesContext['style_visibility'] = 'display: none;';
         }
@@ -908,10 +908,10 @@ class RenderManager
             !$templatesContext['is_deleted']) {
             $templatesContext['is_ignored'] = true;
 
-            $templatesContext['ignored_message'] = $this->context->language->sprintf(
-                $this->context->language->myshowcase_view_entry_currently_ignoring_user,
+            $templatesContext['ignored_message'] = $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_view_entry_currently_ignoring_user,
                 $userName,
-                $this->context->mybb->settings['bburl']
+                $this->showcase->mybb->settings['bburl']
             );
 
             $templatesContext['style_visibility'] = 'display: none;';
@@ -931,7 +931,7 @@ class RenderManager
         if ($entry->getExtraData('reporters_list') === false) {
             $entry->setExtraData(
                 'reporters_list',
-                $this->context->entries_repository->getContentReports($entry->entry_id)
+                $this->showcase->entries_repository->getContentReports($entry->entry_id)
             );
         }
 
@@ -939,7 +939,7 @@ class RenderManager
             if ($comment->getExtraData('reporters_list') === false) {
                 $comment->setExtraData(
                     'reporters_list',
-                    $this->context->entries_repository->getContentReports($comment->entry_id)
+                    $this->showcase->entries_repository->getContentReports($comment->entry_id)
                 );
             }
         }
@@ -954,8 +954,8 @@ class RenderManager
 
         // Figure out if we need to show an "edited by" message
         if (!empty($entry->edit_user_id) && $entry->update_dateline && (
-                !empty($this->context->mybb->settings['showeditedby']) ||
-                (!empty($this->context->mybb->settings['showeditedbyadmin']) && $this->context->current_user->hasPermission(
+                !empty($this->showcase->mybb->settings['showeditedby']) ||
+                (!empty($this->showcase->mybb->settings['showeditedbyadmin']) && $this->showcase->current_user->hasPermission(
                         UserPermissions::EntriesCanView
                     ))
             )) {
@@ -973,30 +973,30 @@ class RenderManager
             ->setExtraData('hide_ip', false)
             ->setExtraData('can_edit', false);
 
-        if ($this->context->mybb->settings['logip'] !== 'no' && !empty($entry->ipaddress)) {
+        if ($this->showcase->mybb->settings['logip'] !== 'no' && !empty($entry->ipaddress)) {
             // The column comes back as its binary value on every engine (PostgreSQL's driver decodes a bytea column itself):
             // it is not unescaped again, which turned the 4 bytes of an IPv4 address into nothing on PostgreSQL.
             $entry->setExtraData('ip_address', my_inet_ntop($entry->ipaddress));
 
-            if ($this->context->mybb->settings['logip'] === 'show') {
+            if ($this->showcase->mybb->settings['logip'] === 'show') {
                 $entry->setExtraData('show_ip', true);
-            } elseif ($this->context->mybb->settings['logip'] === 'hide' &&
-                ($this->context->current_user->hasPermission(
+            } elseif ($this->showcase->mybb->settings['logip'] === 'hide' &&
+                ($this->showcase->current_user->hasPermission(
                         UserPermissions::EntriesCanView
-                    ) || $this->context->mybb->usergroup['issupermod'])) {
+                    ) || $this->showcase->mybb->usergroup['issupermod'])) {
                 $entry->setExtraData('show_ip', true);
             }
         }
 
-        if ($this->context->showcase->entries_enable_message && $post_type === ContentTypes::Entry) {
+        if ($this->showcase->showcase->entries_enable_message && $post_type === ContentTypes::Entry) {
             $parser_options = [
                 // Raw HTML needs both the showcase option and this author's permission.
-                'allow_html' => !empty($this->context->showcase->parser_allow_html_in_entries) &&
+                'allow_html' => !empty($this->showcase->showcase->parser_allow_html_in_entries) &&
                     $this->user_data->hasPermission(UserPermissions::ParserAllowHtmlInEntries),
-                'allow_mycode' => !empty($this->context->showcase->parser_allow_mycode_in_entries),
-                'allow_smilies' => !empty($this->context->showcase->parser_allow_smiles_in_entries),
-                'allow_imgcode' => !empty($this->context->showcase->parser_allow_image_code_in_entries),
-                'allow_videocode' => !empty($this->context->showcase->parser_allow_video_code_in_entries),
+                'allow_mycode' => !empty($this->showcase->showcase->parser_allow_mycode_in_entries),
+                'allow_smilies' => !empty($this->showcase->showcase->parser_allow_smiles_in_entries),
+                'allow_imgcode' => !empty($this->showcase->showcase->parser_allow_image_code_in_entries),
+                'allow_videocode' => !empty($this->showcase->showcase->parser_allow_video_code_in_entries),
                 'filter_badwords' => true,
                 'shorten_urls' => false,
                 'highlight' => false,
@@ -1013,12 +1013,12 @@ class RenderManager
         } elseif ($post_type === ContentTypes::Comment) {
             // Built for every comment: the HTML permission belongs to the comment's own author.
             $parser_options = [
-                'allow_html' => !empty($this->context->showcase->parser_allow_html_in_comments) &&
+                'allow_html' => !empty($this->showcase->showcase->parser_allow_html_in_comments) &&
                     $this->user_data->hasPermission(UserPermissions::ParserAllowHtmlInComments),
-                'allow_mycode' => !empty($this->context->showcase->parser_allow_mycode_in_comments),
-                'allow_smilies' => !empty($this->context->showcase->parser_allow_smiles_in_comments),
-                'allow_imgcode' => !empty($this->context->showcase->parser_allow_image_code_in_comments),
-                'allow_videocode' => !empty($this->context->showcase->parser_allow_video_code_in_comments),
+                'allow_mycode' => !empty($this->showcase->showcase->parser_allow_mycode_in_comments),
+                'allow_smilies' => !empty($this->showcase->showcase->parser_allow_smiles_in_comments),
+                'allow_imgcode' => !empty($this->showcase->showcase->parser_allow_image_code_in_comments),
+                'allow_videocode' => !empty($this->showcase->showcase->parser_allow_video_code_in_comments),
                 'filter_badwords' => true,
                 'shorten_urls' => false,
                 'highlight' => false,
@@ -1034,12 +1034,12 @@ class RenderManager
             );
         }
 
-        if ($this->context->current_user->hasPermission(UserPermissions::EntriesCanView) ||
-            ($this->context->current_user->uid === $entry->user_id && !$thread['closed'] && (
-                    empty($this->context->mybb->usergroup['edittimelimit']) ||
-                    $post['dateline'] > (TIME_NOW - ($this->context->mybb->usergroup['edittimelimit'] * 60))
+        if ($this->showcase->current_user->hasPermission(UserPermissions::EntriesCanView) ||
+            ($this->showcase->current_user->uid === $entry->user_id && !$thread['closed'] && (
+                    empty($this->showcase->mybb->usergroup['edittimelimit']) ||
+                    $post['dateline'] > (TIME_NOW - ($this->showcase->mybb->usergroup['edittimelimit'] * 60))
                 )) &&
-            $this->context->current_user->uid) {
+            $this->showcase->current_user->uid) {
             $entry->setExtraData('can_edit', true);
         }
 
@@ -1119,9 +1119,9 @@ class RenderManager
                 'is_image',
                 str_starts_with($attachment_data->mime_type, 'image/')
             )
-            ->setExtraData('icon', \MyShowcase\Routing\Routing::iconMarkup((string)get_attachment_icon($attachment_data->attachment_name), (string)$this->context->mybb->settings['bburl'], (string)$this->context->mybb->get_asset_url('')));
+            ->setExtraData('icon', \MyShowcase\Routing\Routing::iconMarkup((string)get_attachment_icon($attachment_data->attachment_name), (string)$this->showcase->mybb->settings['bburl'], (string)$this->showcase->mybb->get_asset_url('')));
 
-        $attachment_data->has_thumbnail = !empty($attachment_data->thumbnail_name) && $this->context->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails;
+        $attachment_data->has_thumbnail = !empty($attachment_data->thumbnail_name) && $this->showcase->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails;
 
         if ($post_type !== ContentTypes::Entry && $post_type !== ContentTypes::CustomField) {
             return;
@@ -1129,7 +1129,7 @@ class RenderManager
 
         $attachment_data->setExtraData(
             'url',
-            $this->context->routing->url(
+            $this->showcase->routing->url(
                 Routes::AttachmentDownload,
                 [
                     'attachment_public_id' => $attachment_data->public_id,
@@ -1141,7 +1141,7 @@ class RenderManager
         if ($attachment_data->has_thumbnail) {
             $attachment_data->setExtraData(
                 'url_thumbnail',
-                $this->context->routing->url(
+                $this->showcase->routing->url(
                     Routes::AttachmentThumbnail,
                     [
                         'attachment_public_id' => $attachment_data->public_id,
@@ -1188,14 +1188,14 @@ class RenderManager
 
             // An attachment awaiting approval is shown only to its author and to the moderators of its area (decision P6):
             // the comments area for a comment's attachment (the entry page lists those too), the entries area for the rest.
-            $is_author = (int)$this->context->current_user->uid > 0 &&
-                (int)$attachment_data->user_id === (int)$this->context->current_user->uid;
+            $is_author = (int)$this->showcase->current_user->uid > 0 &&
+                (int)$attachment_data->user_id === (int)$this->showcase->current_user->uid;
             $area = $post_type === ContentTypes::Comment || (int)$attachment_data->comment_id > 0
                 ? EntriesManager::MODERATOR_AREA_COMMENTS
                 : EntriesManager::MODERATOR_AREA_ENTRIES;
 
             if ((int)$attachment_data->status === ContentStatuses::VisibleApproved || $is_author ||
-                $this->context->entries_manager->isModerator($area)) {
+                $this->showcase->entries_manager->isModerator($area)) {
                 $attachmentExtension = get_extension($attachment_data->attachment_name);
 
                 $isImageAttachment = in_array($attachmentExtension, ['jpeg', 'gif', 'bmp', 'png', 'jpg']);
@@ -1249,9 +1249,9 @@ class RenderManager
                     continue;
                 }
 
-                if ($attachment_data->has_thumbnail && $this->context->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails) {
+                if ($attachment_data->has_thumbnail && $this->showcase->showcase->attachments_display_type === AttachmentsDisplayType::Thumbnails) {
                     $templatesContext['attachedThumbnails'][$attachmentID] = $attachment_data;
-                } elseif (!$attachment_data->has_thumbnail && $this->context->showcase->attachments_display_type === AttachmentsDisplayType::FullImages) {
+                } elseif (!$attachment_data->has_thumbnail && $this->showcase->showcase->attachments_display_type === AttachmentsDisplayType::FullImages) {
                     $templatesContext['attachedImages'][$attachmentID] = $attachment_data;
                 } else {
                     $templatesContext['attachedFiles'][$attachmentID] = $attachment_data;
@@ -1262,7 +1262,7 @@ class RenderManager
         }
 
         $templatesContext['show_unapproved'] = $unapprovedCount > 0 &&
-            $this->context->entries_manager->isModerator(
+            $this->showcase->entries_manager->isModerator(
                 $post_type === ContentTypes::Comment
                     ? EntriesManager::MODERATOR_AREA_COMMENTS
                     : EntriesManager::MODERATOR_AREA_ENTRIES
@@ -1270,10 +1270,10 @@ class RenderManager
 
         if ($templatesContext['show_unapproved']) {
             if ($unapprovedCount === 1) {
-                $templatesContext['unapproved_message'] = $this->context->language->myshowcase_view_attachments_unapproved_single;
+                $templatesContext['unapproved_message'] = $this->showcase->language->myshowcase_view_attachments_unapproved_single;
             } else {
-                $templatesContext['unapproved_message'] = $this->context->language->sprintf(
-                    $this->context->language->myshowcase_view_entry_button_deleted_show,
+                $templatesContext['unapproved_message'] = $this->showcase->language->sprintf(
+                    $this->showcase->language->myshowcase_view_entry_button_deleted_show,
                     $unapprovedCount
                 );
             }
@@ -1299,9 +1299,9 @@ class RenderManager
 
         $myDropzoneSettingAllowedMimeFileTypes = [];
 
-        $attachment_types = (new CacheManager($this->context->database, $this->context->mybb->cache))->get(
+        $attachment_types = (new CacheManager($this->showcase->database, $this->showcase->mybb->cache))->get(
             CacheDataTypes::AttachmentTypes
-        )[$this->context->showcase->showcase_id] ?? [];
+        )[$this->showcase->showcase->showcase_id] ?? [];
 
         array_map(
             function ($attachmentType) use (
@@ -1325,7 +1325,7 @@ class RenderManager
         $myDropzoneSettingAllowedMimeFileTypes = implode(',', $myDropzoneSettingAllowedMimeFileTypes);
 
         if ($isEditPage) {
-            $createUpdateUrl = $this->context->routing->url(
+            $createUpdateUrl = $this->showcase->routing->url(
                 Routes::EntryUpdate,
                 [
                     'entry_public_id' => $entry->public_id,
@@ -1333,7 +1333,7 @@ class RenderManager
                 $this->url_params
             );
         } else {
-            $createUpdateUrl = $this->context->routing->url(
+            $createUpdateUrl = $this->showcase->routing->url(
                 Routes::EntryCreate,
                 $this->url_params
             );
@@ -1341,29 +1341,29 @@ class RenderManager
 
         $watermarkSelectedElement = '';
 
-        if ($this->context->mybb->get_input('attachment_watermark_file')) {
+        if ($this->showcase->mybb->get_input('attachment_watermark_file')) {
             $watermarkSelectedElement = 'checked="checked"';
         }
 
-        if ($this->context->current_user->getPermission(UserPermissions::AttachmentsLimitUploadQuotaAmount) ===
+        if ($this->showcase->current_user->getPermission(UserPermissions::AttachmentsLimitUploadQuotaAmount) ===
             PermissionEntity::NUMERIC_TYPE_UNLIMITED) {
-            $usageQuoteNote = $this->context->language->sprintf(
-                $this->context->language->myshowcase_attachments_usage_quote,
-                $this->context->language->myshowcase_attachments_usage_quote_unlimited
+            $usageQuoteNote = $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_attachments_usage_quote,
+                $this->showcase->language->myshowcase_attachments_usage_quote_unlimited
             );
         } else {
-            $usageQuoteNote = $this->context->language->sprintf(
-                $this->context->language->myshowcase_attachments_usage_quote,
+            $usageQuoteNote = $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_attachments_usage_quote,
                 get_friendly_size(
-                    $this->context->current_user->getPermission(
+                    $this->showcase->current_user->getPermission(
                         UserPermissions::AttachmentsLimitUploadQuotaAmount
                     ) * 1024
                 )
             );
         }
 
-        $totalUserUsage = $this->context->attachments_repository->queryAttachmentSum(
-            ["user_id='{$this->context->current_user->uid}'"]
+        $totalUserUsage = $this->showcase->attachments_repository->queryAttachmentSum(
+            ["user_id='{$this->showcase->current_user->uid}'"]
         );
 
         $usageDetails = $viewMyAttachmentsLink = '';
@@ -1375,8 +1375,8 @@ class RenderManager
         }
 
         if ($totalUserUsage > 0) {
-            $usageDetails = $this->context->language->sprintf(
-                $this->context->language->myshowcase_attachments_usage_details,
+            $usageDetails = $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_attachments_usage_details,
                 get_friendly_size($totalUserUsage)
             );
 
@@ -1400,15 +1400,15 @@ class RenderManager
     {
         // The default identifier belongs to the comment form; every other one belongs to an entry or a field.
         $allow_mycode = $identifier === 'comment'
-            ? $this->context->showcase->parser_allow_mycode_in_comments
-            : $this->context->showcase->parser_allow_mycode_in_entries;
+            ? $this->showcase->showcase->parser_allow_mycode_in_comments
+            : $this->showcase->showcase->parser_allow_mycode_in_entries;
 
         $allow_smiles = $identifier === 'comment'
-            ? $this->context->showcase->parser_allow_smiles_in_comments
-            : $this->context->showcase->parser_allow_smiles_in_entries;
+            ? $this->showcase->showcase->parser_allow_smiles_in_comments
+            : $this->showcase->showcase->parser_allow_smiles_in_entries;
 
         if ($allow_mycode &&
-            (!$this->context->current_user->uid || !empty($this->context->mybb->user['showcodebuttons']))) {
+            (!$this->showcase->current_user->uid || !empty($this->showcase->mybb->user['showcodebuttons']))) {
             $code_buttons = build_mycode_inserter(
                 $identifier,
                 $allow_smiles

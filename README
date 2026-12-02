@@ -15,9 +15,8 @@ Requirements
 - A database engine that MyBB 1.9 supports: MySQL or MariaDB, PostgreSQL, or SQLite. The plugin creates its tables with
   the SQL of the engine your board runs on, when you activate it.
 - PluginLibrary 13 or higher, installed at <mybb_root>/inc/plugins/pluginlibrary.php.
-- Composer, to install the packages that MyBB 1.9 does not ship (symfony/form, symfony/dependency-injection and what they
-  need; see step 3 below). If Composer is not available on your server, run it on your own computer and upload the
-  resulting vendor folder.
+- PHP extensions used by the plugin: GD and Fileinfo (platform requirements).
+- MyBB's own Composer dependencies in <mybb_root>/inc/vendor/ (install via MyBB, not via this repository).
 
 Installation
 ------------
@@ -25,18 +24,15 @@ Installation
 2. Copy the files and folders of the Upload folder of this repository into your MyBB root (not its CLAUDE.md, which is
    a note for developers), so that these paths exist:
    - <mybb_root>/inc/plugins/myshowcase.php (the plugin file)
-   - <mybb_root>/inc/plugins/myshowcase/ (the plugin's code, its composer.json and its templates)
+   - <mybb_root>/inc/plugins/myshowcase/ (the plugin's code and templates; no plugin vendor folder)
    - <mybb_root>/inc/tasks/myshowcase.php (the scheduled task)
    - <mybb_root>/inc/languages/ (the language files)
    - <mybb_root>/admin/modules/myshowcase/ (the admin pages)
    - <mybb_root>/showcase.php (the forum entry point of the showcases)
    - <mybb_root>/jscripts/ and <mybb_root>/images/ (scripts and images)
-3. Install the plugin's Composer packages once, and again after each upgrade:
-
-       cd <mybb_root>/inc/plugins/myshowcase
-       composer install
-
-   This creates <mybb_root>/inc/plugins/myshowcase/vendor/.
+3. Ensure MyBB's <mybb_root>/inc/vendor/ is present (standard MyBB 1.9 install). Do not run Composer inside this plugin's
+   directory. If upgrading from an older MyShowcase build, manually delete obsolete
+   <mybb_root>/inc/plugins/myshowcase/vendor/ only — never delete MyBB's inc/vendor/.
 4. In the Admin CP, go to Configuration > Plugins and choose Activate & Install for MyShowcase System.
 5. In the Admin CP, go to Users and Groups > Admin Permissions, select the administrators who should manage the
    MyShowcase System, open the MyShowcase tab and grant the permissions you want.

@@ -13,8 +13,10 @@ Upload/vendor/**
 package.xml
 Upload/composer.json
 Upload/composer.lock
-!Upload/inc/plugins/myshowcase/composer.json
-!Upload/inc/plugins/myshowcase/composer.lock
+Upload/composer.phar
+Upload/inc/plugins/myshowcase/composer.json
+Upload/inc/plugins/myshowcase/composer.lock
+Upload/inc/plugins/myshowcase/composer.phar
 
 # AWS User-specific
 .idea/**/aws.xml

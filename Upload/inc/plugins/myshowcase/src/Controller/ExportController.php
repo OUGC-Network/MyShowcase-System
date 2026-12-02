@@ -71,15 +71,15 @@ class ExportController extends BaseController
             return $this->libraryProblemPage($library);
         }
 
-        verify_post_check($this->context->mybb->get_input('my_post_key'));
+        verify_post_check($this->showcase->mybb->get_input('my_post_key'));
 
-        $input = $this->context->mybb->input;
+        $input = $this->showcase->mybb->input;
 
-        $user_id = (int)$this->context->current_user->uid;
+        $user_id = (int)$this->showcase->current_user->uid;
 
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase->showcase_id;
 
-        $flood_seconds = (int)$this->context->showcase->import_export_flood_seconds;
+        $flood_seconds = (int)$this->showcase->showcase->import_export_flood_seconds;
 
         if ($flood_seconds > 0) {
             $recent = $this->exports_repository->queryExport([
@@ -93,21 +93,21 @@ class ExportController extends BaseController
 
                 return $this->mainPage(
                     $input,
-                    [$this->context->language->sprintf(
-                        $this->context->language->myshowcase_import_export_export_flood,
+                    [$this->showcase->language->sprintf(
+                        $this->showcase->language->myshowcase_import_export_export_flood,
                         max(1, $wait)
                     )]
                 );
             }
         }
 
-        $maximum_stored = (int)$this->context->showcase->exports_per_user_maximum;
+        $maximum_stored = (int)$this->showcase->showcase->exports_per_user_maximum;
 
         if ($maximum_stored > 0 && $this->storedExportsCount() >= $maximum_stored) {
             return $this->mainPage(
                 $input,
-                [$this->context->language->sprintf(
-                    $this->context->language->myshowcase_import_export_export_cap_reached,
+                [$this->showcase->language->sprintf(
+                    $this->showcase->language->myshowcase_import_export_export_cap_reached,
                     $maximum_stored
                 )]
             );
@@ -121,9 +121,9 @@ class ExportController extends BaseController
             $export_id = $this->exports_manager->createExport(
                 [
                     'showcase_id' => $showcase_id,
-                    'collection_id' => (int)$this->context->showcase->collection_id,
+                    'collection_id' => (int)$this->showcase->showcase->collection_id,
                     'user_id' => $user_id,
-                    'route_identifier' => (string)$this->context->showcase->route_identifier,
+                    'route_identifier' => (string)$this->showcase->showcase->route_identifier,
                     'entry_count' => $built['entry_count'],
                     'rules' => $built['rules'],
                 ],
@@ -134,14 +134,14 @@ class ExportController extends BaseController
             return $this->mainPage($input, [$this->exportErrorText($exception)]);
         }
 
-        $message = $this->context->language->sprintf(
-            $this->context->language->myshowcase_import_export_export_done,
+        $message = $this->showcase->language->sprintf(
+            $this->showcase->language->myshowcase_import_export_export_done,
             $built['entry_count']
         );
 
         if ((int)($input['limit'] ?? 0) > $rules['limit_cap']) {
-            $message .= ' ' . $this->context->language->sprintf(
-                $this->context->language->myshowcase_import_export_export_limit_clamped,
+            $message .= ' ' . $this->showcase->language->sprintf(
+                $this->showcase->language->myshowcase_import_export_export_limit_clamped,
                 $rules['limit_cap']
             );
         }
@@ -165,13 +165,13 @@ class ExportController extends BaseController
         $export = $this->ownExport($export_id);
 
         add_breadcrumb(
-            $this->context->language->myshowcase_import_export_title_export,
-            $this->context->routing->url(Routes::ExportMain)
+            $this->showcase->language->myshowcase_import_export_title_export,
+            $this->showcase->routing->url(Routes::ExportMain)
         );
 
-        return $this->context->render_manager->templateGet('pageExportView', [
+        return $this->showcase->render_manager->templateGet('pageExportView', [
             'export' => $this->presentExport($export),
-            'url' => ['export_main' => $this->context->routing->url(Routes::ExportMain)],
+            'url' => ['export_main' => $this->showcase->routing->url(Routes::ExportMain)],
         ]);
     }
 
@@ -184,7 +184,7 @@ class ExportController extends BaseController
         $library = $this->start();
 
         if (is_string($library)) {
-            $this->error($this->context->language->{'myshowcase_import_export_error_' . $library}, 400);
+            $this->error($this->showcase->language->{'myshowcase_import_export_error_' . $library}, 400);
         }
 
         $export = $this->ownExport($export_id);
@@ -192,12 +192,12 @@ class ExportController extends BaseController
         $path = $export['file_deleted'] ? null : $this->storage->pathOf((string)$export['file_name']);
 
         if ($path === null || !hash_equals((string)$export['file_hash'], (string)hash_file('sha256', $path))) {
-            $this->error($this->context->language->myshowcase_import_export_error_not_found, 404);
+            $this->error($this->showcase->language->myshowcase_import_export_error_not_found, 404);
         }
 
         $time = (int)strtotime($export['created_at'] . ' UTC');
 
-        $download_name = 'myshowcase-' . preg_replace('/[^a-z0-9_-]/', '', strtolower((string)$this->context->showcase->route_identifier)) .
+        $download_name = 'myshowcase-' . preg_replace('/[^a-z0-9_-]/', '', strtolower((string)$this->showcase->showcase->route_identifier)) .
             '-' . gmdate('Ymd-His', $time) . '.xml';
 
         header('Content-Type: application/xml; charset=UTF-8');
@@ -216,21 +216,21 @@ class ExportController extends BaseController
         $library = $this->start();
 
         if (is_string($library)) {
-            $this->error($this->context->language->{'myshowcase_import_export_error_' . $library}, 400);
+            $this->error($this->showcase->language->{'myshowcase_import_export_error_' . $library}, 400);
         }
 
         // Deleting changes data: only a POST with a valid key does it, never a link.
-        if ($this->context->mybb->request_method !== 'post') {
-            $this->error($this->context->language->myshowcase_import_export_error_post_required, 405);
+        if ($this->showcase->mybb->request_method !== 'post') {
+            $this->error($this->showcase->language->myshowcase_import_export_error_post_required, 405);
         }
 
-        verify_post_check($this->context->mybb->get_input('my_post_key'));
+        verify_post_check($this->showcase->mybb->get_input('my_post_key'));
 
         $this->exports_manager->deleteExport($this->ownExport($export_id));
 
         $this->redirectTo(
             Routes::ExportMain,
-            $this->context->language->myshowcase_import_export_export_deleted
+            $this->showcase->language->myshowcase_import_export_export_deleted
         );
     }
 
@@ -243,22 +243,22 @@ class ExportController extends BaseController
     {
         $this->verifyPassword();
 
-        if ($this->context->current_user->uid < 1 ||
-            !$this->context->current_user->hasPermission(UserPermissions::EntriesCanExport)) {
+        if ($this->showcase->current_user->uid < 1 ||
+            !$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanExport)) {
             $this->errorNoPermission();
         }
 
-        $this->exports_repository = new ExportsRepository($this->context->database);
+        $this->exports_repository = new ExportsRepository($this->showcase->database);
 
         $this->storage = new ExportsStorage();
 
         $this->exports_manager = new ExportsManager($this->exports_repository, $this->storage);
 
-        $this->exporter = new EntriesExporter($this->context);
+        $this->exporter = new EntriesExporter($this->showcase);
 
         $this->breadcrumbs();
 
-        $this->context->language->load('datahandler_myshowcase', false, true);
+        $this->showcase->language->load('datahandler_myshowcase', false, true);
 
         return (new PluginLibraryLoader())->load();
     }
@@ -266,8 +266,8 @@ class ExportController extends BaseController
     private function breadcrumbs(): void
     {
         add_breadcrumb(
-            $this->context->showcase->name,
-            $this->context->routing->url(Routes::Main)
+            $this->showcase->showcase->name,
+            $this->showcase->routing->url(Routes::Main)
         );
     }
 
@@ -280,12 +280,12 @@ class ExportController extends BaseController
     {
         $export = $this->exports_repository->queryExport([
             "export_id='{$export_id}'",
-            "user_id='" . (int)$this->context->current_user->uid . "'",
-            "showcase_id='" . (int)$this->context->showcase->showcase_id . "'",
+            "user_id='" . (int)$this->showcase->current_user->uid . "'",
+            "showcase_id='" . (int)$this->showcase->showcase->showcase_id . "'",
         ]);
 
         if ($export === []) {
-            $this->error($this->context->language->myshowcase_import_export_error_not_found, 404);
+            $this->error($this->showcase->language->myshowcase_import_export_error_not_found, 404);
         }
 
         return $export;
@@ -294,8 +294,8 @@ class ExportController extends BaseController
     private function storedExportsCount(): int
     {
         return $this->exports_repository->queryExportCount([
-            "user_id='" . (int)$this->context->current_user->uid . "'",
-            "showcase_id='" . (int)$this->context->showcase->showcase_id . "'",
+            "user_id='" . (int)$this->showcase->current_user->uid . "'",
+            "showcase_id='" . (int)$this->showcase->showcase->showcase_id . "'",
             "file_deleted='0'",
         ]);
     }
@@ -309,8 +309,8 @@ class ExportController extends BaseController
      */
     private function mainPage(array $form = [], array $errors = []): string
     {
-        $this->context->render_manager->error_messages = array_merge(
-            $this->context->render_manager->error_messages,
+        $this->showcase->render_manager->error_messages = array_merge(
+            $this->showcase->render_manager->error_messages,
             $errors
         );
 
@@ -327,8 +327,8 @@ class ExportController extends BaseController
         foreach (
             $this->exports_repository->queryExports(
                 [
-                    "user_id='" . (int)$this->context->current_user->uid . "'",
-                    "showcase_id='" . (int)$this->context->showcase->showcase_id . "'",
+                    "user_id='" . (int)$this->showcase->current_user->uid . "'",
+                    "showcase_id='" . (int)$this->showcase->showcase->showcase_id . "'",
                 ],
                 [],
                 ['order_by' => 'created_at DESC, export_id', 'order_dir' => 'DESC']
@@ -339,7 +339,7 @@ class ExportController extends BaseController
 
         hooksRun('controller_export_main', $this);
 
-        return $this->context->render_manager->templateGet('pageExport', [
+        return $this->showcase->render_manager->templateGet('pageExport', [
             'form' => [
                 'limit' => $rules['limit'],
                 'limit_cap' => $rules['limit_cap'],
@@ -349,17 +349,17 @@ class ExportController extends BaseController
                 'options' => $rules['options'],
                 'sort_choices' => $this->exporter->sortChoices(),
                 'field_choices' => $field_choices,
-                'can_include_awaiting' => $this->context->entries_manager->canViewStatus(ContentStatuses::AwaitingApproval),
-                'can_include_deleted' => $this->context->entries_manager->canViewStatus(ContentStatuses::SoftDeleted),
-                'is_moderator' => $this->context->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES),
+                'can_include_awaiting' => $this->showcase->entries_manager->canViewStatus(ContentStatuses::AwaitingApproval),
+                'can_include_deleted' => $this->showcase->entries_manager->canViewStatus(ContentStatuses::SoftDeleted),
+                'is_moderator' => $this->showcase->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES),
             ],
             'exports' => $exports,
             'size_cap' => get_friendly_size(ImportLimits::effectiveCap()),
             'storage_inside_web_root' => $this->storage->isInsideWebRoot(),
             'storage_problem' => $this->storage->configurationProblem() !== null,
-            'url' => ['export_main' => $this->context->routing->url(Routes::ExportMain)],
+            'url' => ['export_main' => $this->showcase->routing->url(Routes::ExportMain)],
             'stored_count' => $this->storedExportsCount(),
-            'stored_maximum' => (int)$this->context->showcase->exports_per_user_maximum,
+            'stored_maximum' => (int)$this->showcase->showcase->exports_per_user_maximum,
         ]);
     }
 
@@ -377,7 +377,7 @@ class ExportController extends BaseController
 
         $order_by = (string)($export['order_by'] ?: ($rules['order_by'] ?? ''));
 
-        $routing = $this->context->routing;
+        $routing = $this->showcase->routing;
 
         $export_id = (int)$export['export_id'];
 
@@ -412,7 +412,7 @@ class ExportController extends BaseController
 
     private function keyLabel(string $key): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         if ($key === 'subject') {
             return $language->myshowcase_import_export_field_subject;
@@ -422,9 +422,9 @@ class ExportController extends BaseController
             return $language->myshowcase_import_export_field_message;
         }
 
-        foreach ($this->context->custom_fields_collection as $field) {
+        foreach ($this->showcase->custom_fields_collection as $field) {
             if ($field->field_key === $key) {
-                return $this->context->entries_manager->fieldLabel($field);
+                return $this->showcase->entries_manager->fieldLabel($field);
             }
         }
 
@@ -433,7 +433,7 @@ class ExportController extends BaseController
 
     private function exportErrorText(ExportException $exception): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         return match ($exception->reason) {
             ExportException::REASON_TOO_LARGE => $language->sprintf(
@@ -448,9 +448,9 @@ class ExportController extends BaseController
 
     private function libraryProblemPage(string $problem): string
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
-        return $this->context->render_manager->templateGet('pageImportExportMissingLibrary', [
+        return $this->showcase->render_manager->templateGet('pageImportExportMissingLibrary', [
             'library_error' => $problem === PluginLibraryLoader::PROBLEM_VERSION
                 ? $language->sprintf(
                     $language->myshowcase_import_export_error_library_version,
@@ -468,7 +468,7 @@ class ExportController extends BaseController
     private function redirectTo(string $route, string $message, array $parameters = []): never
     {
         redirect(
-            $this->context->routing->url($route, $parameters),
+            $this->showcase->routing->url($route, $parameters),
             $message
         );
 

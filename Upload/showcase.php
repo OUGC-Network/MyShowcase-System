@@ -13,11 +13,11 @@
 
 declare(strict_types=1);
 
-use MyShowcase\Container;
+
 use MyShowcase\Enum\UserPermissions;
 use MyShowcase\Showcase;
 use MyShowcase\Twig\ShowcaseTwigExtension;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
+
 
 use function MyBB\registerTwigExtension;
 use function MyShowcase\Plugin\Functions\hooksRun;
@@ -180,24 +180,25 @@ hooksRun('script_file_intermediate');
 require_once MYBB_ROOT . 'inc/plugins/myshowcase/Plugin/ErrorSentence.php';
 
 try {
-    $showcase = (new Container())->container->get('showcase');
+    global $db, $mybb, $cache, $lang;
+    $showcase = new Showcase($db, $mybb, $cache, $lang);
 } catch (Throwable $e) {
     error_log('MyShowcase: ' . get_class($e) . ': ' . $e->getMessage() . ' (' . $e->getFile() . ':' . $e->getLine() . ')');
     error(DEBUG ? $e->getMessage() : \MyShowcase\Plugin\ErrorSentence\errorSentence(null, $lang ?? null, 'myshowcase_error_unexpected', 'The request could not be completed. The cause has been written to the error log.'), '', '', 500);
 }
 
-if (!$showcase->data_table_exists || !$showcase->context->showcase->collection_id) {
+if (!$showcase->data_table_exists || !$showcase->showcase->collection_id) {
     error('This showcase has not been installed or activated yet.');
 }
 
-if (!$showcase->context->current_user->hasPermission(UserPermissions::MainCanView)) {
+if (!$showcase->current_user->hasPermission(UserPermissions::MainCanView)) {
     error_no_permission();
 }
 
 hooksRun('script_file_end');
 
 try {
-    $parameters = $showcase->context->routing->getMatch();
+    $parameters = $showcase->routing->getMatch();
 
     $controller = $parameters['_controller'];
 
@@ -207,7 +208,7 @@ try {
 } catch (Throwable $e) {
     // A request that no route matches is a page that does not exist. Any other failure is written to the error log with
     // its cause; the page never answers an empty message, which MyBB shows as "an unknown error" (decision D144).
-    $context_language = isset($showcase) ? $showcase->context?->language : null;
+    $context_language = isset($showcase) ? $showcase->language : null;
 
     if ($e instanceof \Symfony\Component\Routing\Exception\ResourceNotFoundException) {
         error(\MyShowcase\Plugin\ErrorSentence\errorSentence($context_language, $lang ?? null, 'myshowcase_error_page_not_found', 'The page you asked for does not exist in this showcase.'), '', '', 404);

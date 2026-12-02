@@ -149,7 +149,7 @@ function build_friendly_wol_location_end(array &$plugin_array): array
 
     /* URL Definitions: the links come from the showcase's own builder, the same links as its pages (decisions D224, D229) */
     $showcaseId = (int)($plugin_array['user_activity']['myshowcase_id'] ?? 0);
-    $wolRouting = $showcaseId ? (new BuildShowcase())->getShowcase($showcaseId)->context->routing : null;
+    $wolRouting = $showcaseId ? (new BuildShowcase())->getShowcase($showcaseId)->routing : null;
     $myshowcase_url = $wolRouting ? $wolRouting->url(Routes::Main) : '';
     $myshowcase_url_new = $wolRouting ? $wolRouting->url(Routes::EntryCreate) : '';
 
@@ -171,9 +171,9 @@ function build_friendly_wol_location_end(array &$plugin_array): array
                 $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
                 $entries_repository = new EntriesRepository(
-                    $showcase->context->database,
-                    $showcase->context->mybb,
-                    $showcase->context->showcase
+                    $showcase->database,
+                    $showcase->mybb,
+                    $showcase->showcase
                 );
 
                 // queryEntry returns the one row (or an empty array), not a list of rows
@@ -181,7 +181,7 @@ function build_friendly_wol_location_end(array &$plugin_array): array
                 $uid = (int)($viewedEntry['user_id'] ?? 0);
                 $userinfo = $uid ? get_user($uid) : [];
                 if (!empty($viewedEntry['public_id'])) {
-                    $myshowcase_url_view = $showcase->context->routing->url(Routes::EntryView, [
+                    $myshowcase_url_view = $showcase->routing->url(Routes::EntryView, [
                         'entry_public_id' => $viewedEntry['public_id'],
                         'entry_slug_custom' => $viewedEntry['entry_slug_custom'],
                     ]);
@@ -269,9 +269,9 @@ function showthread_start(): bool
                 $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
                 $entries_repository = new EntriesRepository(
-                    $showcase->context->database,
-                    $showcase->context->mybb,
-                    $showcase->context->showcase
+                    $showcase->database,
+                    $showcase->mybb,
+                    $showcase->showcase
                 );
 
                 foreach (
@@ -355,30 +355,30 @@ function postbit(array &$post): array
 
                 // todo, cache attachment objects per showcase to reduce queries
                 foreach (
-                    $showcase->context->attachments_repository->queryAttachments(
+                    $showcase->attachments_repository->queryAttachments(
                         ["public_id IN ('{$attachment_public_ids}')"], // todo, status clause
                         // every column but the stored address: PostgreSQL returns a bytea column as a stream, which the entity
                         // refuses; the post bit does not show the address
                         array_values(array_diff(array_keys(TABLES_DATA['myshowcase_attachments']), ['ipaddress'])),
                     ) as $attachment_data
                 ) {
-                    $showcase->context->attachments_manager->addAttachment($attachment_data);
+                    $showcase->attachments_manager->addAttachment($attachment_data);
                 }
 
                 $attachment_entry_ids = implode(
                     "','",
-                    $showcase->context->attachments_manager->getAttachmentsEntryIDs()
+                    $showcase->attachments_manager->getAttachmentsEntryIDs()
                 );
 
                 $entry_where_clauses = ["entry_id IN ('{$attachment_entry_ids}')"];
 
                 // Only entries the viewer may see (EntriesManager::visibilityWhereClause()); the others' attachments are skipped
-                if ($visibility_clause = $showcase->context->entries_manager->visibilityWhereClause('entry_data')) {
+                if ($visibility_clause = $showcase->entries_manager->visibilityWhereClause('entry_data')) {
                     $entry_where_clauses[] = $visibility_clause;
                 }
 
                 foreach (
-                    $showcase->context->entries_repository->queryEntries(
+                    $showcase->entries_repository->queryEntries(
                         $entry_where_clauses,
                         [
                             'entry_id',
@@ -387,20 +387,20 @@ function postbit(array &$post): array
                         ],
                     ) as $entry_id => $entry
                 ) {
-                    $showcase->context->entries_manager->addEntry($entry);
+                    $showcase->entries_manager->addEntry($entry);
                 }
 
                 /**
                  * @var AttachmentEntity $attachment
                  */
-                foreach ($showcase->context->attachments_manager->getAttachments() as $attachment) {
-                    $entry = $showcase->context->entries_manager->getEntryByID($attachment->entry_id);
+                foreach ($showcase->attachments_manager->getAttachments() as $attachment) {
+                    $entry = $showcase->entries_manager->getEntryByID($attachment->entry_id);
 
                     if ($entry === null) {
                         continue;
                     }
 
-                    if (!postbitMayEmbed($attachment, $showcase->context)) {
+                    if (!postbitMayEmbed($attachment, $showcase)) {
                         continue;
                     }
 
@@ -413,7 +413,7 @@ function postbit(array &$post): array
                         ->setExtraData('icon', \MyShowcase\Routing\Routing::iconMarkup((string)get_attachment_icon($attachment->attachment_name), (string)$mybb->settings['bburl'], (string)$mybb->get_asset_url('')))
                         ->setExtraData(
                             'url',
-                            $showcase->context->routing->url(
+                            $showcase->routing->url(
                                 Routes::AttachmentDownload,
                                 [
                                     'attachment_public_id' => $attachment->public_id,
@@ -425,7 +425,7 @@ function postbit(array &$post): array
                     if (!empty($attachment->thumbnail_name)) {
                         $attachment->setExtraData(
                             'url_thumbnail',
-                            $showcase->context->routing->url(
+                            $showcase->routing->url(
                                 Routes::AttachmentThumbnail,
                                 [
                                     'attachment_public_id' => $attachment->public_id,
@@ -441,22 +441,22 @@ function postbit(array &$post): array
                 }
 
                 foreach ($matches[1] as $attachment_public_id) {
-                    $attachment = $showcase->context->attachments_manager->getAttachmentByPublicId($attachment_public_id);
+                    $attachment = $showcase->attachments_manager->getAttachmentByPublicId($attachment_public_id);
 
                     // The same rule as the listing: the embed code of an attachment the viewer may not see is left as it is (P6).
                     if (!$attachment ||
-                        !$showcase->context->entries_manager->getEntries()->offsetExists($attachment->entry_id) ||
-                        !postbitMayEmbed($attachment, $showcase->context)) {
+                        !$showcase->entries_manager->getEntries()->offsetExists($attachment->entry_id) ||
+                        !postbitMayEmbed($attachment, $showcase)) {
                         continue;
                     }
 
-                    $entry = $showcase->context->entries_manager->getEntryByID($attachment->entry_id);
+                    $entry = $showcase->entries_manager->getEntryByID($attachment->entry_id);
 
                     if (!$entry) {
                         continue;
                     }
 
-                    $attachedThumbnail = $showcase->context->render_manager->templateGet(
+                    $attachedThumbnail = $showcase->render_manager->templateGet(
                         'postBitAttachmentThumbnail',
                         [
                             'attachment' => $attachment,
@@ -498,9 +498,9 @@ function report_type(): void
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
         $entries_repository = new EntriesRepository(
-            $showcase->context->database,
-            $showcase->context->mybb,
-            $showcase->context->showcase
+            $showcase->database,
+            $showcase->mybb,
+            $showcase->showcase
         );
 
         $entryData = $entries_repository->queryEntry(
@@ -543,12 +543,12 @@ function report_type(): void
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
         $entries_repository = new EntriesRepository(
-            $showcase->context->database,
-            $showcase->context->mybb,
-            $showcase->context->showcase
+            $showcase->database,
+            $showcase->mybb,
+            $showcase->showcase
         );
 
-        $comments_repository = new CommentsRepository($showcase->context->database, $showcase->context->showcase);
+        $comments_repository = new CommentsRepository($showcase->database, $showcase->showcase);
 
         $commentData = $comments_repository->queryComment(
             ["comment_id='{$commentID}'"],
@@ -597,9 +597,9 @@ function modcp_reports_report(): void
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
         $entries_repository = new EntriesRepository(
-            $showcase->context->database,
-            $showcase->context->mybb,
-            $showcase->context->showcase
+            $showcase->database,
+            $showcase->mybb,
+            $showcase->showcase
         );
 
         $entryData = $entries_repository->queryEntry(
@@ -609,7 +609,7 @@ function modcp_reports_report(): void
 
         $report_data['content'] = $lang->sprintf(
             $lang->myshowcase_report_entry_content,
-            $showcase->context->routing->url(
+            $showcase->routing->url(
                 Routes::EntryView,
                 [
                     'entry_public_id' => $entryData['public_id'],
@@ -633,12 +633,12 @@ function modcp_reports_report(): void
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
         $entries_repository = new EntriesRepository(
-            $showcase->context->database,
-            $showcase->context->mybb,
-            $showcase->context->showcase
+            $showcase->database,
+            $showcase->mybb,
+            $showcase->showcase
         );
 
-        $comments_repository = new CommentsRepository($showcase->context->database, $showcase->context->showcase);
+        $comments_repository = new CommentsRepository($showcase->database, $showcase->showcase);
 
         $commentData = $comments_repository->queryComment(
             ["comment_id='{$commentID}'"],
@@ -654,7 +654,7 @@ function modcp_reports_report(): void
 
         $report_data['content'] = $lang->sprintf(
             $lang->myshowcase_report_comment_content,
-            $showcase->context->routing->url(
+            $showcase->routing->url(
                 Routes::CommentView,
                 [
                     'comment_public_id' => $commentData['public_id'],
@@ -701,7 +701,7 @@ function parse_message_me_mycode(string &$message): string
 
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
-        $message = (new QuotesUtil($showcase->context))->mycode_parse_quotes($message);
+        $message = (new QuotesUtil($showcase->routing))->mycode_parse_quotes($message);
     }
 
     return $message;

@@ -6,7 +6,8 @@ namespace MyShowcase\Service;
 
 use MyShowcase\Enum\Routes;
 use MyShowcase\Routing\Routing;
-use MyShowcase\ShowcaseContext;
+use MyBB;
+use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Util\StringUtil;
 use Twig\Environment;
 
@@ -58,7 +59,9 @@ final class TemplateSelection
     private array $toggleRouteParams = [];
 
     public function __construct(
-        private readonly ShowcaseContext $context,
+        private readonly MyBB $mybb,
+        private readonly Routing $routing,
+        private readonly ShowcaseEntity $showcase,
     ) {
     }
 
@@ -143,11 +146,11 @@ final class TemplateSelection
 
     public function configuredPrefix(): string
     {
-        if ($this->context->showcase === null) {
+        if ($this->showcase === null) {
             return '';
         }
 
-        return ShowcaseService::normalizeTemplatePrefix($this->context->showcase->custom_template_prefix);
+        return ShowcaseService::normalizeTemplatePrefix($this->showcase->custom_template_prefix);
     }
 
     public function hasConfigurablePackage(): bool
@@ -178,26 +181,26 @@ final class TemplateSelection
 
     public function visitorMode(): string
     {
-        if ($this->context->showcase === null) {
+        if ($this->showcase === null) {
             return self::MODE_CONFIGURED;
         }
 
         $prefs = $this->readPreferences();
-        $id = (string)(int)$this->context->showcase->showcase_id;
+        $id = (string)(int)$this->showcase->showcase_id;
 
         return $prefs[$id] ?? self::MODE_CONFIGURED;
     }
 
     public function setVisitorMode(string $mode): void
     {
-        if ($this->context->showcase === null) {
+        if ($this->showcase === null) {
             return;
         }
 
         $mode = $mode === self::MODE_GLOBAL ? self::MODE_GLOBAL : self::MODE_CONFIGURED;
 
         $prefs = $this->readPreferences();
-        $id = (string)(int)$this->context->showcase->showcase_id;
+        $id = (string)(int)$this->showcase->showcase_id;
         $prefs[$id] = $mode;
 
         if (count($prefs) > self::MAX_SHOWCASE_ENTRIES) {
@@ -231,24 +234,24 @@ final class TemplateSelection
 
     public function buildReturnUrlFromRequest(): string
     {
-        $route = $this->context->mybb->get_input('template_return_route');
+        $route = $this->mybb->get_input('template_return_route');
 
         if (!in_array($route, self::ALLOWED_RETURN_ROUTES, true)) {
-            return $this->context->routing->url(Routes::Main);
+            return $this->routing->url(Routes::Main);
         }
 
         $params = [];
 
         if ($route === self::RETURN_ROUTE_ENTRY_VIEW || $route === self::RETURN_ROUTE_ENTRY_UPDATE) {
-            $publicId = (string)$this->context->mybb->get_input('template_return_entry_public_id');
+            $publicId = (string)$this->mybb->get_input('template_return_entry_public_id');
 
             if (!(new StringUtil())->isValidPublicId($publicId)) {
-                return $this->context->routing->url(Routes::Main);
+                return $this->routing->url(Routes::Main);
             }
 
             $params = [
                 'entry_public_id' => $publicId,
-                'entry_slug_custom' => (string)$this->context->mybb->get_input('template_return_entry_slug_custom'),
+                'entry_slug_custom' => (string)$this->mybb->get_input('template_return_entry_slug_custom'),
             ];
         }
 
@@ -257,7 +260,7 @@ final class TemplateSelection
 
     private function buildRoutedUrl(string $route, array $parameters): string
     {
-        $routing = $this->context->routing;
+        $routing = $this->routing;
 
         return match ($route) {
             self::RETURN_ROUTE_ENTRY_VIEW => $routing->url(Routes::EntryView, $parameters),

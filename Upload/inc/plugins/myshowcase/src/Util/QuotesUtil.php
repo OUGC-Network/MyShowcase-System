@@ -7,7 +7,7 @@ namespace MyShowcase\Util;
 use DateTime;
 use MyShowcase\Enum\Routes;
 use MyShowcase\Repository\CommentsRepository;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Routing\Routing;
 use Random\RandomException;
 use Symfony\Component\String\AbstractUnicodeString;
 use Symfony\Component\String\Slugger\AsciiSlugger;
@@ -20,7 +20,7 @@ use const MyShowcase\Plugin\Core\DATA_TABLE_STRUCTURE;
 
 readonly class QuotesUtil
 {
-    public function __construct(protected ?ShowcaseContext $context = null)
+    public function __construct(protected ?Routing $routing = null)
     {
     }
 
@@ -82,7 +82,7 @@ readonly class QuotesUtil
                 $delete_quote = true;
 
                 if (!empty($slug)) {
-                    $quote['url'] = $this->context->routing->url(
+                    $quote['url'] = $this->routing->url(
                             Routes::CommentView,
                             [
                                 'comment_public_id' => $slug,

@@ -25,7 +25,7 @@ use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Repository\EntriesRepository;
 use MyShowcase\Enum\ModeratorPermissions;
 use MyShowcase\Repository\ModeratorsRepository;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\FieldDefaultUtil;
 use MyShowcase\Util\StringUtil;
 use MyShowcase\Util\UuidUtil;
@@ -135,7 +135,7 @@ class EntriesManager
     private array $is_moderator_cache = [];
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
     ) {
         $this->entries = new Collection();
     }
@@ -154,7 +154,7 @@ class EntriesManager
      */
     public function deleteEntry(int $entry_id): bool
     {
-        $entry_data = $this->context->entries_repository->queryEntry(
+        $entry_data = $this->showcase->entries_repository->queryEntry(
             ["entry_id='{$entry_id}'"],
             ['entry_id', 'user_id']
         );
@@ -163,10 +163,10 @@ class EntriesManager
             return false;
         }
 
-        $this->context->entries_repository->deleteEntry($entry_id);
+        $this->showcase->entries_repository->deleteEntry($entry_id);
 
-        $this->context->event_dispatcher->dispatch(
-            new EntryDeletedEvent($this->context->showcase->showcase_id, $entry_id, (int)$entry_data['user_id']),
+        $this->showcase->event_dispatcher->dispatch(
+            new EntryDeletedEvent($this->showcase->showcase->showcase_id, $entry_id, (int)$entry_data['user_id']),
             EntryDeletedEvent::NAME
         );
 
@@ -211,7 +211,7 @@ class EntriesManager
     {
         $values = [];
 
-        foreach ($fields ?? $this->context->custom_fields_collection as $field) {
+        foreach ($fields ?? $this->showcase->custom_fields_collection as $field) {
             if (isset($input[$field->field_key])) {
                 $values[$field->field_key] = $input[$field->field_key];
             } else {
@@ -231,7 +231,7 @@ class EntriesManager
      */
     public function isModerator(string $area): bool
     {
-        $user = $this->context->current_user;
+        $user = $this->showcase->current_user;
 
         if ($user->uid < 1) {
             return false;
@@ -241,7 +241,7 @@ class EntriesManager
             return $this->is_moderator_cache[$area][$user->uid];
         }
 
-        $usergroup = $this->context->mybb->usergroup ?? [];
+        $usergroup = $this->showcase->mybb->usergroup ?? [];
 
         $moderator = !empty($usergroup['issupermod']) || !empty($usergroup['cancp']);
 
@@ -251,7 +251,7 @@ class EntriesManager
                     'intval',
                     explode(
                         ',',
-                        (int)($this->context->mybb->user['usergroup'] ?? 0) . ',' . ($this->context->mybb->user['additionalgroups'] ?? '')
+                        (int)($this->showcase->mybb->user['usergroup'] ?? 0) . ',' . ($this->showcase->mybb->user['additionalgroups'] ?? '')
                     )
                 )
             );
@@ -261,7 +261,7 @@ class EntriesManager
                 : ModeratorPermissions::EntriesCanView;
 
             foreach (
-                $this->context->moderators_repository->queryModerators([], ['user_id', 'group_id', $flag]) as $moderator_row
+                $this->showcase->moderators_repository->queryModerators([], ['user_id', 'group_id', $flag]) as $moderator_row
             ) {
                 if (!empty($moderator_row[$flag]) && ModeratorsRepository::matchesUser($moderator_row, $group_ids, (int)$user->uid)) {
                     $moderator = true;
@@ -281,7 +281,7 @@ class EntriesManager
      */
     public function visibilityWhereClause(string $alias = 'entry_data'): string
     {
-        $uid = (int)$this->context->current_user->uid;
+        $uid = (int)$this->showcase->current_user->uid;
 
         $conditions = [];
 
@@ -317,8 +317,8 @@ class EntriesManager
 
         $permission = self::STATUS_VIEW_PERMISSIONS[$status] ?? null;
 
-        if ($permission === null || $this->context->current_user->uid < 1 ||
-            !$this->context->current_user->hasPermission($permission)) {
+        if ($permission === null || $this->showcase->current_user->uid < 1 ||
+            !$this->showcase->current_user->hasPermission($permission)) {
             return 'none';
         }
 
@@ -333,7 +333,7 @@ class EntriesManager
     {
         return match ($this->statusViewScope($status)) {
             'any' => true,
-            'own' => $owner_id === null || $owner_id === (int)$this->context->current_user->uid,
+            'own' => $owner_id === null || $owner_id === (int)$this->showcase->current_user->uid,
             default => false,
         };
     }
@@ -347,7 +347,7 @@ class EntriesManager
      */
     private function commentStatusViewScope(int $status): string
     {
-        $user = $this->context->current_user;
+        $user = $this->showcase->current_user;
 
         if ($status === ContentStatuses::VisibleApproved) {
             return $user->hasPermission(UserPermissions::CommentsCanView) ? 'any' : 'none';
@@ -370,7 +370,7 @@ class EntriesManager
     {
         return match ($this->commentStatusViewScope($status)) {
             'any' => true,
-            'own' => $owner_id === null || $owner_id === (int)$this->context->current_user->uid,
+            'own' => $owner_id === null || $owner_id === (int)$this->showcase->current_user->uid,
             default => false,
         };
     }
@@ -383,7 +383,7 @@ class EntriesManager
     {
         $prefix = $alias === '' ? '' : "{$alias}.";
 
-        $uid = (int)$this->context->current_user->uid;
+        $uid = (int)$this->showcase->current_user->uid;
 
         $conditions = [];
 
@@ -414,14 +414,14 @@ class EntriesManager
      */
     public function moderationTools(): array
     {
-        if ($this->context->current_user->uid < 1) {
+        if ($this->showcase->current_user->uid < 1) {
             return [];
         }
 
         $tools = [];
 
         foreach (self::MODERATION_TOOLS as $tool => $permission) {
-            if ($this->context->current_user->hasPermission($permission)) {
+            if ($this->showcase->current_user->hasPermission($permission)) {
                 $tools[$tool] = true;
             }
         }
@@ -436,10 +436,10 @@ class EntriesManager
      */
     public function canModerateEntry(string $tool, EntryEntity $entry): bool
     {
-        $uid = (int)$this->context->current_user->uid;
+        $uid = (int)$this->showcase->current_user->uid;
 
         if ($uid < 1 || !isset(self::MODERATION_TOOLS[$tool]) ||
-            !$this->context->current_user->hasPermission(self::MODERATION_TOOLS[$tool]) ||
+            !$this->showcase->current_user->hasPermission(self::MODERATION_TOOLS[$tool]) ||
             !$this->canViewStatus((int)$entry->status, (int)$entry->user_id)) {
             return false;
         }
@@ -454,11 +454,11 @@ class EntriesManager
      */
     public function entryPostLimit(): int
     {
-        if ($this->context->current_user->uid < 1) {
+        if ($this->showcase->current_user->uid < 1) {
             return 0;
         }
 
-        return max(0, (int)($this->context->current_user->getPermissions()?->entries_limit_post_amount ?? 0));
+        return max(0, (int)($this->showcase->current_user->getPermissions()?->entries_limit_post_amount ?? 0));
     }
 
     /**
@@ -467,8 +467,8 @@ class EntriesManager
      */
     public function userEntriesCount(): int
     {
-        return $this->context->entries_repository->queryEntryCount([
-            "entry_data.user_id='" . (int)$this->context->current_user->uid . "'",
+        return $this->showcase->entries_repository->queryEntryCount([
+            "entry_data.user_id='" . (int)$this->showcase->current_user->uid . "'",
             "entry_data.status<>'" . ContentStatuses::SoftDeleted . "'",
         ]);
     }
@@ -489,7 +489,7 @@ class EntriesManager
      */
     public function fieldLabel(\MyShowcase\Entity\CustomFieldEntity $field): string
     {
-        return $this->context->language->{'myshowcase_collection_field_' . $field->field_key}
+        return $this->showcase->language->{'myshowcase_collection_field_' . $field->field_key}
             ?? ($field->field_label !== '' ? $field->field_label : $field->field_key);
     }
 
@@ -511,7 +511,7 @@ class EntriesManager
         }
 
         if (!empty($this->validation_entry->post_hash)) {
-            $owners[] = "post_hash='{$this->context->database->escape_string($this->validation_entry->post_hash)}'";
+            $owners[] = "post_hash='{$this->showcase->database->escape_string($this->validation_entry->post_hash)}'";
         }
 
         if (!$owners) {
@@ -526,7 +526,7 @@ class EntriesManager
 
         return $pending + count(
             iterator_to_array(
-                $this->context->attachments_repository->queryAttachments($where_clauses, ['attachment_id']),
+                $this->showcase->attachments_repository->queryAttachments($where_clauses, ['attachment_id']),
                 false
             )
         );
@@ -539,7 +539,7 @@ class EntriesManager
      */
     public function viewableFields(): Collection
     {
-        return $this->context->custom_fields_collection->filter(
+        return $this->showcase->custom_fields_collection->filter(
             fn(\MyShowcase\Entity\CustomFieldEntity $field): bool => $field->canView()
         );
     }
@@ -551,7 +551,7 @@ class EntriesManager
      */
     public function fillableFields(): Collection
     {
-        return $this->context->custom_fields_collection->filter(
+        return $this->showcase->custom_fields_collection->filter(
             fn(\MyShowcase\Entity\CustomFieldEntity $field): bool => $field->canFill()
         );
     }
@@ -574,9 +574,9 @@ class EntriesManager
      */
     public function allowedEntryInput(array $posted): array
     {
-        $user = $this->context->current_user;
+        $user = $this->showcase->current_user;
 
-        $showcase = $this->context->showcase;
+        $showcase = $this->showcase->showcase;
 
         $allowed_keys = [];
 
@@ -640,8 +640,8 @@ class EntriesManager
      */
     public function canUseSignature(): bool
     {
-        return (int)($this->context->mybb->usergroup['canusesig'] ?? 0) === 1 &&
-            empty($this->context->mybb->user['suspendsignature']);
+        return (int)($this->showcase->mybb->usergroup['canusesig'] ?? 0) === 1 &&
+            empty($this->showcase->mybb->user['suspendsignature']);
     }
 
     /**
@@ -652,8 +652,8 @@ class EntriesManager
     public function updatedEntryStatus(int $current_status): int
     {
         if ($current_status !== ContentStatuses::SoftDeleted &&
-            !$this->context->current_user->hasPermission(UserPermissions::CanBypassModeration) &&
-            $this->context->current_user->hasPermission(UserPermissions::EntriesModerateUpdates)) {
+            !$this->showcase->current_user->hasPermission(UserPermissions::CanBypassModeration) &&
+            $this->showcase->current_user->hasPermission(UserPermissions::EntriesModerateUpdates)) {
             return ContentStatuses::AwaitingApproval;
         }
 
@@ -668,8 +668,8 @@ class EntriesManager
     {
         // The group permission "Moderate New Entries" (entries_moderate_new) sends the entries of its users to the
         // approval queue, unless they may bypass moderation (can_bypass_moderation).
-        if (!$this->context->current_user->hasPermission(UserPermissions::CanBypassModeration) &&
-            $this->context->current_user->hasPermission(UserPermissions::EntriesModerateNew)) {
+        if (!$this->showcase->current_user->hasPermission(UserPermissions::CanBypassModeration) &&
+            $this->showcase->current_user->hasPermission(UserPermissions::EntriesModerateNew)) {
             return ContentStatuses::AwaitingApproval;
         }
 
@@ -680,7 +680,7 @@ class EntriesManager
     {
         $fields_data = $extra_data = [];
 
-        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+        foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
             if (isset($entry_data[$field->field_key])) {
                 $fields_data[$field->field_key] = $entry_data[$field->field_key];
 
@@ -717,7 +717,7 @@ class EntriesManager
         foreach ($fields_data as $field_key => $field_value) {
             $field_definition = current(
                 array_filter(
-                    $this->context->collection_fields,
+                    $this->showcase->collection_fields,
                     function ($field_definition) use ($field_key): bool {
                         return $field_definition['field_key'] === $field_key;
                     }
@@ -762,7 +762,7 @@ class EntriesManager
     {
         $factory = new FieldFactory();
 
-        foreach ($this->context->collection_fields as $field_definition) {
+        foreach ($this->showcase->collection_fields as $field_definition) {
             if (!FieldFactory::supports((string)$field_definition['html_type'])) {
                 continue;
             }
@@ -808,7 +808,7 @@ class EntriesManager
     {
         // An error is identified by its message and its values (for example the field it is about), so two fields
         // failing the same check are two errors instead of the second replacing the first.
-        $this->validation_errors[$message . '|' . json_encode($data)] = $this->context->language->sprintf(
+        $this->validation_errors[$message . '|' . json_encode($data)] = $this->showcase->language->sprintf(
             $this->validationErrorText($message),
             ...$data
         );
@@ -821,7 +821,7 @@ class EntriesManager
     /** Decision D103 and D150: a four-byte character the database connection cannot store (see fourByteCharacterRefused()). */
     private function fourByteCharacterIsRefused(string $value): bool
     {
-        return fourByteCharacterRefused($value, \MyShowcase\Service\SchemaManager::engine(), (string)($this->context->database->db_encoding ?? 'utf8'));
+        return fourByteCharacterRefused($value, \MyShowcase\Service\SchemaManager::engine(), (string)($this->showcase->database->db_encoding ?? 'utf8'));
     }
 
     private function validationErrorText(string $message): string
@@ -833,14 +833,14 @@ class EntriesManager
         static $loaded = false;
 
         if (!$loaded) {
-            $this->context->language->load('datahandler_myshowcase', false, true);
+            $this->showcase->language->load('datahandler_myshowcase', false, true);
 
             $loaded = true;
         }
 
         $language_key = 'myshowcase_datahandler_' . preg_replace('/\d+$/', '', $message);
 
-        return $this->context->language->{$language_key} ?? $message;
+        return $this->showcase->language->{$language_key} ?? $message;
     }
 
     /**
@@ -854,7 +854,7 @@ class EntriesManager
         }
 
         if (!array_key_exists($field_key, $this->stored_option_values)) {
-            $row = $this->context->entries_repository->queryEntry(
+            $row = $this->showcase->entries_repository->queryEntry(
                 ["entry_data.entry_id='" . (int)$this->validation_entry->entry_id . "'"],
                 ["entry_data.{$field_key}"],
             );
@@ -908,8 +908,8 @@ class EntriesManager
         $stored = [];
 
         if ($this->validation_method === self::VALIDATION_METHOD_UPDATE && !empty($this->validation_entry->entry_id)) {
-            $stored = (new FieldValuesRepository($this->context->database))->valuesOf(
-                (int)$this->context->showcase->showcase_id,
+            $stored = (new FieldValuesRepository($this->showcase->database))->valuesOf(
+                (int)$this->showcase->showcase->showcase_id,
                 (int)$this->validation_entry->entry_id,
                 $field_id
             );
@@ -1030,7 +1030,7 @@ class EntriesManager
      */
     public function uploadSubmittedFieldFiles(EntryEntity $entry): array
     {
-        if (!$this->context->current_user->hasPermission(UserPermissions::AttachmentsCanUpload)) {
+        if (!$this->showcase->current_user->hasPermission(UserPermissions::AttachmentsCanUpload)) {
             return [];
         }
 
@@ -1038,7 +1038,7 @@ class EntriesManager
 
         $errors = [];
 
-        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+        foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
             if ($field->html_type !== FieldHtmlTypes::File ||
                 !$field->isViewableInForm() ||
                 $field->read_only ||
@@ -1053,7 +1053,7 @@ class EntriesManager
             }
 
             $field_label = $this->fieldLabel($field);
-            $field_definition = $this->context->collection_fields[$field_id] ?? [];
+            $field_definition = $this->showcase->collection_fields[$field_id] ?? [];
 
             foreach ($this->normalizedUploadedFiles($_FILES[$field_key]) as $uploaded_file) {
                 if ((int)($uploaded_file['error'] ?? UPLOAD_ERR_NO_FILE) === UPLOAD_ERR_NO_FILE ||
@@ -1061,7 +1061,7 @@ class EntriesManager
                     continue;
                 }
 
-                $result = $this->context->attachments_manager->uploadAttachment(
+                $result = $this->showcase->attachments_manager->uploadAttachment(
                     $uploaded_file,
                     $entry,
                     field_id: (int)$field_id,
@@ -1123,7 +1123,7 @@ class EntriesManager
     {
         hooksRun('entry_validate_start', $this);
 
-        if ($this->context->current_user->hasPermission(UserPermissions::MainRequireCaptcha)) {
+        if ($this->showcase->current_user->hasPermission(UserPermissions::MainRequireCaptcha)) {
             require_once MYBB_ROOT . 'inc/class_captcha.php';
 
             $post_captcha = new captcha(true, 'post');
@@ -1136,33 +1136,33 @@ class EntriesManager
         }
 
         if ($this->validation_method === self::VALIDATION_METHOD_INSERT && empty($this->validation_entry->user_id)) {
-            $this->validation_entry->user_id = $this->context->current_user->uid;
+            $this->validation_entry->user_id = $this->showcase->current_user->uid;
         }
 
         if (isset($this->validation_entry->user_id) &&
-            !$this->context->users_manager->getUserByID($this->validation_entry->user_id)) {
-            $this->context->users_manager->addUser(get_user($this->validation_entry->user_id));
+            !$this->showcase->users_manager->getUserByID($this->validation_entry->user_id)) {
+            $this->showcase->users_manager->addUser(get_user($this->validation_entry->user_id));
         }
 
         if (isset($this->validation_entry->user_id) && !get_user($this->validation_entry->user_id)) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_user);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_user);
         }
 
-        $user = $this->context->users_manager->getUserByID($this->validation_entry->user_id);
+        $user = $this->showcase->users_manager->getUserByID($this->validation_entry->user_id);
 
         if (!$user || !$user->hasPermission(UserPermissions::EntriesCanPost)) {
-            if ($user && (int)$user->uid === (int)$this->context->current_user->uid) {
+            if ($user && (int)$user->uid === (int)$this->showcase->current_user->uid) {
                 $this->validateSetError(
-                    $this->context->language->myshowcase_validation_errors_entry_no_permission_current
+                    $this->showcase->language->myshowcase_validation_errors_entry_no_permission_current
                 );
             } else {
-                $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_no_permission);
+                $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_no_permission);
             }
         }
 
-        $this->validation_entry->username = $user->username ?? $this->context->language->myshowcase_validation_guest;
+        $this->validation_entry->username = $user->username ?? $this->showcase->language->myshowcase_validation_guest;
 
-        if (!$this->context->showcase->entries_enable_subject) {
+        if (!$this->showcase->showcase->entries_enable_subject) {
             unset($this->validation_entry->subject);
         }
 
@@ -1170,19 +1170,19 @@ class EntriesManager
             $subject_length = my_strlen($this->validation_entry->subject);
 
             // A maximum of 0 means no limit other than the size of the column.
-            $max_subject_length = $this->context->showcase->entries_subject_maximum_length > 0
+            $max_subject_length = $this->showcase->showcase->entries_subject_maximum_length > 0
                 ? min(
                     DATA_TABLE_STRUCTURE['myshowcase_data']['subject']['size'],
-                    $this->context->showcase->entries_subject_maximum_length
+                    $this->showcase->showcase->entries_subject_maximum_length
                 )
                 : DATA_TABLE_STRUCTURE['myshowcase_data']['subject']['size'];
 
-            if ($subject_length < $this->context->showcase->entries_subject_minimum_length ||
+            if ($subject_length < $this->showcase->showcase->entries_subject_minimum_length ||
                 $subject_length > $max_subject_length) {
                 $this->validateSetError(
-                    $this->context->language->myshowcase_validation_errors_entry_invalid_subject_length,
+                    $this->showcase->language->myshowcase_validation_errors_entry_invalid_subject_length,
                     [
-                        my_number_format($this->context->showcase->entries_subject_minimum_length),
+                        my_number_format($this->showcase->showcase->entries_subject_minimum_length),
                         my_number_format($max_subject_length),
                         my_number_format($subject_length),
                     ]
@@ -1191,30 +1191,30 @@ class EntriesManager
 
             // Decision D150: the same rule as for the custom text fields, named by the input's label
             if ($this->fourByteCharacterIsRefused((string)$this->validation_entry->subject)) {
-                $this->validateSetError('four_byte_character', [$this->context->language->myshowcase_new_edit_form_entry_subject]);
+                $this->validateSetError('four_byte_character', [$this->showcase->language->myshowcase_new_edit_form_entry_subject]);
             }
         }
 
-        if (!$this->context->showcase->entries_enable_message) {
+        if (!$this->showcase->showcase->entries_enable_message) {
             unset($this->validation_entry->message);
         }
 
         if (isset($this->validation_entry->message)) {
-            if ($this->context->showcase->parser_affects_message_length_in_entries) {
+            if ($this->showcase->showcase->parser_affects_message_length_in_entries) {
                 $message_length = my_strlen($this->validation_entry->message);
             } else {
                 $message_length = my_strlen((new StringUtil())->stripCodes($this->validation_entry->message));
             }
 
             // A maximum of 0 means no limit.
-            if ($message_length < $this->context->showcase->entries_message_minimum_length ||
-                ($this->context->showcase->entries_message_maximum_length > 0 &&
-                    $message_length > $this->context->showcase->entries_message_maximum_length)) {
+            if ($message_length < $this->showcase->showcase->entries_message_minimum_length ||
+                ($this->showcase->showcase->entries_message_maximum_length > 0 &&
+                    $message_length > $this->showcase->showcase->entries_message_maximum_length)) {
                 $this->validateSetError(
-                    $this->context->language->myshowcase_validation_errors_entry_invalid_message_length,
+                    $this->showcase->language->myshowcase_validation_errors_entry_invalid_message_length,
                     [
-                        my_number_format($this->context->showcase->entries_message_minimum_length),
-                        my_number_format($this->context->showcase->entries_message_maximum_length),
+                        my_number_format($this->showcase->showcase->entries_message_minimum_length),
+                        my_number_format($this->showcase->showcase->entries_message_maximum_length),
                         my_number_format($message_length),
                     ]
                 );
@@ -1222,17 +1222,17 @@ class EntriesManager
 
             // Decision D150: the same rule as for the custom text fields, named by the input's label
             if ($this->fourByteCharacterIsRefused((string)$this->validation_entry->message)) {
-                $this->validateSetError('four_byte_character', [$this->context->language->myshowcase_create_update_entry_your_message]);
+                $this->validateSetError('four_byte_character', [$this->showcase->language->myshowcase_create_update_entry_your_message]);
             }
         }
 
-        if (!$this->context->showcase->entries_allow_post_icons) {
+        if (!$this->showcase->showcase->entries_allow_post_icons) {
             unset($this->validation_entry->icon_id);
         }
 
         if (isset($this->validation_entry->icon_id) && $this->validation_entry->icon_id !== self::POST_ICON_NONE &&
-            empty($this->context->mybb->cache->read('posticons')[$this->validation_entry->icon_id])) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_icon);
+            empty($this->showcase->mybb->cache->read('posticons')[$this->validation_entry->icon_id])) {
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_icon);
         }
 
         $current_date_time = new DateTime('@' . TIME_NOW);
@@ -1241,7 +1241,7 @@ class EntriesManager
             $this->validation_entry->dateline = $current_date_time;
         } elseif ($this->validation_method === self::VALIDATION_METHOD_UPDATE && isset($this->validation_entry->dateline) &&
             $this->changedOnUpdate('dateline') && $this->validation_entry->dateline > $current_date_time) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_dateline);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_dateline);
         }
 
         if (isset($this->validation_entry->status) && !in_array($this->validation_entry->status, [
@@ -1249,14 +1249,14 @@ class EntriesManager
                 ContentStatuses::VisibleApproved,
                 ContentStatuses::SoftDeleted,
             ])) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_status);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_status);
         }
 
         if (isset($this->validation_entry->is_closed) && !in_array($this->validation_entry->is_closed, [
                 self::STATUS_CLOSED,
                 self::STATUS_OPEN,
             ])) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_open_status);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_open_status);
         }
 
         if (isset($this->validation_entry->is_sticky) && !in_array($this->validation_entry->is_sticky, [
@@ -1264,19 +1264,19 @@ class EntriesManager
                 self::STATUS_STICKY,
             ])) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_priority_status
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_priority_status
             );
         }
 
         if (isset($this->validation_entry->views) && $this->validation_entry->views < 0) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_entry_invalid_views_count);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_entry_invalid_views_count);
         }
 
         if (isset($this->validation_entry->comments_awaiting) && $this->validation_entry->comments_awaiting < 0 ||
             isset($this->validation_entry->comments_approved) && $this->validation_entry->comments_approved < 0 ||
             isset($this->validation_entry->comments_deleted) && $this->validation_entry->comments_deleted < 0) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_comments_count
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_comments_count
             );
         }
 
@@ -1284,7 +1284,7 @@ class EntriesManager
             isset($this->validation_entry->attachments_approved) && $this->validation_entry->attachments_approved < 0 ||
             isset($this->validation_entry->attachments_deleted) && $this->validation_entry->attachments_deleted < 0) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_attachments_count
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_attachments_count
             );
         }
 
@@ -1292,7 +1292,7 @@ class EntriesManager
         if (isset($this->validation_entry->update_dateline) && $this->validation_method !== self::VALIDATION_METHOD_UPDATE &&
             $this->validation_entry->update_dateline > $current_date_time) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_update_dateline
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_update_dateline
             );
         } elseif ($this->validation_method === self::VALIDATION_METHOD_UPDATE) {
             // An update always stamps the time it happens.
@@ -1303,16 +1303,16 @@ class EntriesManager
             unset($this->validation_entry->edit_user_id);
         } elseif ($this->validation_method === self::VALIDATION_METHOD_UPDATE) {
             // The user who edits is the one who is recorded; the stored value (0 on a never-edited entry) is not checked.
-            $this->validation_entry->edit_user_id = $this->context->current_user->uid;
+            $this->validation_entry->edit_user_id = $this->showcase->current_user->uid;
         }
 
-        if ($this->validation_method === self::VALIDATION_METHOD_INSERT || !$this->context->showcase->entries_enable_update_notes) {
+        if ($this->validation_method === self::VALIDATION_METHOD_INSERT || !$this->showcase->showcase->entries_enable_update_notes) {
             unset($this->validation_entry->update_note);
         } elseif ($this->validation_method === self::VALIDATION_METHOD_UPDATE && isset($this->validation_entry->update_note) &&
             my_strlen($this->validation_entry->update_note)
             > DATA_TABLE_STRUCTURE['myshowcase_data']['update_note']['size']) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_update_note,
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_update_note,
                 [
                     my_number_format(DATA_TABLE_STRUCTURE['myshowcase_data']['update_note']['size'])
                 ]
@@ -1327,12 +1327,12 @@ class EntriesManager
             $this->changedOnUpdate('last_comment_user_id') &&
             !($last_comment_user = get_user($this->validation_entry->last_comment_user_id))) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_last_comment_user
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_last_comment_user
             );
         }
 
         if (isset($this->validation_entry->last_comment_id)) {
-            $this->validation_entry->last_comment_username = $last_comment_user->username ?? $this->context->language->myshowcase_validation_guest;
+            $this->validation_entry->last_comment_username = $last_comment_user->username ?? $this->showcase->language->myshowcase_validation_guest;
         }
 
         if (isset($this->validation_entry->allow_signature) && !in_array($this->validation_entry->allow_signature, [
@@ -1340,7 +1340,7 @@ class EntriesManager
                 self::SIGNATURE_ALLOW,
             ])) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_signature_status
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_signature_status
             );
         }
 
@@ -1349,7 +1349,7 @@ class EntriesManager
                 self::SMILIES_ALLOW,
             ])) {
             $this->validateSetError(
-                $this->context->language->myshowcase_validation_errors_entry_invalid_smilies_status
+                $this->showcase->language->myshowcase_validation_errors_entry_invalid_smilies_status
             );
         }
 
@@ -1357,7 +1357,7 @@ class EntriesManager
         // address is not stored in it (the comments and the attachments store the packed address too). No form sets it on an
         // update, and an update does not compare it: the engines read the stored value in different forms.
         if ($this->validation_method === self::VALIDATION_METHOD_INSERT && !isset($this->validation_entry->ipaddress)) {
-            $this->validation_entry->ipaddress = $this->context->mybb->session->packedip;
+            $this->validation_entry->ipaddress = $this->showcase->mybb->session->packedip;
             unset($this->validation_entry->last_comment_id);
         }
 
@@ -1365,7 +1365,7 @@ class EntriesManager
 
         // The custom fields are checked from the collection's field entities. (The validator used to loop over
         // $entry->getFields(), which nothing ever fills, so none of these checks ran.)
-        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+        foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
             $field_key = $field->field_key;
 
             if (!$field->isViewableInForm() ||
@@ -1572,7 +1572,7 @@ class EntriesManager
             }
         }
 
-        foreach ($this->context->collection_fields as $field_id => $field_definition) {
+        foreach ($this->showcase->collection_fields as $field_id => $field_definition) {
             if (!$field_definition['is_enabled'] ||
                 !isset($this->validation_entry->extra_data[$field_definition['field_key']]) ||
                 !is_member($field_definition['allowed_groups_fill'])) {
@@ -1591,7 +1591,7 @@ class EntriesManager
         if ($this->validation_method === self::VALIDATION_METHOD_INSERT) {
             $entry_slug_custom = [];
 
-            foreach ($this->context->custom_fields_collection as $field_id => $field) {
+            foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
                 if (!$field->enable_slug || $this->validation_entry->getCustomField($field->field_key) === false) {
                     continue;
                 }
@@ -1600,7 +1600,7 @@ class EntriesManager
                     foreach ($this->validation_entry->extra_data[$field->field_key] as $field_data_id) {
                         $field_data_id = (int)$field_data_id;
 
-                        if (!isset($this->context->collection_fields[$field_data_id])) {
+                        if (!isset($this->showcase->collection_fields[$field_data_id])) {
                             continue;
                         }
 
@@ -1660,7 +1660,7 @@ class EntriesManager
 
         // An entry with several values is written as one unit: the entry, its rows and its cache, and the end hook that
         // follows them (decision D188). A failure there, or a request that ends before COMMIT, leaves none of them.
-        $repository = $this->context->entries_repository;
+        $repository = $this->showcase->entries_repository;
         $own_transaction = ($this->validation_entry->multiple_values !== [] || $this->multiFileFields() !== []) &&
             !$repository->callerTransaction();
 
@@ -1668,7 +1668,7 @@ class EntriesManager
             return $this->writeValidatedEntry();
         }
 
-        $values = new FieldValuesRepository($this->context->database);
+        $values = new FieldValuesRepository($this->showcase->database);
         $values->begin();
         $this->form_transaction_open = true;
         register_shutdown_function([$this, 'rollbackOpenFormTransaction']);
@@ -1710,7 +1710,7 @@ class EntriesManager
     {
         $fields = [];
 
-        foreach ($this->context->custom_fields_collection as $field_id => $field) {
+        foreach ($this->showcase->custom_fields_collection as $field_id => $field) {
             if ($field->html_type === FieldHtmlTypes::File &&
                 MultipleChoiceUtil::isMultiple(FieldHtmlTypes::File, $field->allow_multiple_values)) {
                 $fields[(string)$field->field_key] = (int)$field_id;
@@ -1732,7 +1732,7 @@ class EntriesManager
 
         $ids = [];
 
-        foreach ($this->context->attachments_repository->queryAttachments(
+        foreach ($this->showcase->attachments_repository->queryAttachments(
             ["field_id='{$field_id}'", "entry_id='{$entry_id}'"],
             ['attachment_id'],
             ['order_by' => 'attachment_id']
@@ -1741,12 +1741,12 @@ class EntriesManager
         }
 
         foreach ($ids as $position => $attachment_id) {
-            $this->context->attachments_repository->updateAttachment(['display_order' => $position + 1], $attachment_id);
+            $this->showcase->attachments_repository->updateAttachment(['display_order' => $position + 1], $attachment_id);
         }
 
-        $this->context->database->update_query(
-            'myshowcase_data' . (int)$this->context->showcase->showcase_id,
-            [$field_key => $this->context->database->escape_string(FieldValuesRepository::cacheOf(array_map('strval', $ids)))],
+        $this->showcase->database->update_query(
+            'myshowcase_data' . (int)$this->showcase->showcase->showcase_id,
+            [$field_key => $this->showcase->database->escape_string(FieldValuesRepository::cacheOf(array_map('strval', $ids)))],
             "entry_id='{$entry_id}'"
         );
     }
@@ -1760,7 +1760,7 @@ class EntriesManager
 
         $this->form_transaction_open = false;
 
-        (new FieldValuesRepository($this->context->database))->rollback();
+        (new FieldValuesRepository($this->showcase->database))->rollback();
     }
 
     private function writeValidatedEntry(): EntryEntity
@@ -1774,30 +1774,30 @@ class EntriesManager
             while (!$unique_found) {
                 $this->validation_entry->public_id = (new StringUtil())->generatePublicId();
 
-                $unique_found = !$this->context->entries_repository->queryEntry(
-                    ["public_id='{$this->context->database->escape_string($this->validation_entry->public_id)}'"],
+                $unique_found = !$this->showcase->entries_repository->queryEntry(
+                    ["public_id='{$this->showcase->database->escape_string($this->validation_entry->public_id)}'"],
                     ['entry_id']
                 );
             }
         }
 
         if ($this->validation_method === self::VALIDATION_METHOD_UPDATE) {
-            $this->validation_entry->entry_id = $this->context->entries_repository->updateEntry(
+            $this->validation_entry->entry_id = $this->showcase->entries_repository->updateEntry(
                 $this->validation_entry,
-                $this->context->collection_fields
+                $this->showcase->collection_fields
             );
         } else {
-            $this->validation_entry->entry_id = $this->context->entries_repository->insertEntry(
+            $this->validation_entry->entry_id = $this->showcase->entries_repository->insertEntry(
                 $this->validation_entry,
-                $this->context->collection_fields
+                $this->showcase->collection_fields
             );
         }
 
         // Assign any uploaded attachments with the specific post_hash to the newly created entry.
         if (!empty($this->validation_entry->post_hash)) {
-            $this->context->attachments_repository->linkAttachmentsByPostHash(
+            $this->showcase->attachments_repository->linkAttachmentsByPostHash(
                 $this->validation_entry->post_hash,
-                (int)$this->context->current_user->uid,
+                (int)$this->showcase->current_user->uid,
                 ['entry_id' => $this->validation_entry->entry_id]
             );
         }
@@ -1805,7 +1805,7 @@ class EntriesManager
         // The files the user removed on an edit go with the rule of an attachment delete (decision D61), and then the files of
         // every multiple-file field get their display order and the cache of the field, in the same transaction.
         foreach ($this->removed_attachment_ids as $removed_attachment_id) {
-            $this->context->attachments_repository->deleteAttachment((int)$removed_attachment_id);
+            $this->showcase->attachments_repository->deleteAttachment((int)$removed_attachment_id);
         }
 
         foreach ($this->multiFileFields() as $field_key => $field_id) {
@@ -1813,14 +1813,14 @@ class EntriesManager
         }
 
         if (!isset($this->validation_entry->public_id)) {
-            $this->validation_entry->public_id = $this->context->entries_repository->queryEntry(
+            $this->validation_entry->public_id = $this->showcase->entries_repository->queryEntry(
                 ["entry_id='{$this->validation_entry->entry_id}'"],
                 ['public_id'],
             )['public_id'];
         }
 
         if (!isset($this->validation_entry->entry_slug_custom)) {
-            $this->validation_entry->entry_slug_custom = $this->context->entries_repository->queryEntry(
+            $this->validation_entry->entry_slug_custom = $this->showcase->entries_repository->queryEntry(
                 ["entry_id='{$this->validation_entry->entry_id}'"],
                 ['entry_slug_custom'],
             )['entry_slug_custom'];
@@ -1851,7 +1851,7 @@ class EntriesManager
             return true;
         }
 
-        $this->stored_entry_row ??= $this->context->entries_repository->queryEntry(
+        $this->stored_entry_row ??= $this->showcase->entries_repository->queryEntry(
             ["entry_data.entry_id='" . (int)$this->validation_entry->entry_id . "'"],
             [
                 'entry_data.dateline',

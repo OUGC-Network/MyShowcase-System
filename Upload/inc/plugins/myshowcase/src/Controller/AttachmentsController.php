@@ -26,7 +26,7 @@ use MyShowcase\Enum\Routes;
 use MyShowcase\Enum\UserPermissions;
 use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Service\AttachmentAccess;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\System\ExceptionInvalidRangeHeader;
 use MyShowcase\System\ExceptionNonExistentFile;
 use MyShowcase\System\ExceptionUnreadableFile;
@@ -34,7 +34,6 @@ use MyShowcase\System\ExceptionUnsatisfiableRange;
 use MyShowcase\System\PartialFileServlet;
 use MyShowcase\System\RangeHeader;
 use Random\RandomException;
-use Symfony\Component\Routing\Annotation\Route;
 
 use function MyShowcase\Plugin\Functions\attachmentLogInsert;
 use function MyShowcase\Plugin\Functions\hooksRun;
@@ -52,7 +51,6 @@ class AttachmentsController extends BaseController
     /**
      * @throws RandomException
      */
-    #[Route('/upload/{post_hash}', name: 'entry_create_upload', methods: ['POST'])]
     #[NoReturn]
     public function uploadAttachment(
         ?string $post_hash = null,
@@ -66,15 +64,15 @@ class AttachmentsController extends BaseController
             $this->errorNoPermission(403);
         }
 
-        if (!$this->context->showcase->attachments_allow_in_entries ||
-            !$this->context->current_user->hasPermission(UserPermissions::AttachmentsCanUpload)) {
+        if (!$this->showcase->showcase->attachments_allow_in_entries ||
+            !$this->showcase->current_user->hasPermission(UserPermissions::AttachmentsCanUpload)) {
             $this->errorNoPermission();
         }
 
         $field_id_input = $mybb->get_input('field_id', \MyBB::INPUT_INT);
 
         /** @var CustomFieldEntity|false $field */
-        $field = $this->context->custom_fields_collection->offsetGet($field_id_input);
+        $field = $this->showcase->custom_fields_collection->offsetGet($field_id_input);
 
         if (!$field instanceof CustomFieldEntity || empty($field->field_id)) {
             $this->errorNoPermission();
@@ -86,7 +84,7 @@ class AttachmentsController extends BaseController
             $this->error($lang->myshowcase_create_update_attachment_error_missing_file, 400);
         }
 
-        $field_definition = $this->context->collection_fields[$field->field_id];
+        $field_definition = $this->showcase->collection_fields[$field->field_id];
 
         if ($field_definition['html_type'] !== FieldHtmlTypes::File ||
             !is_member($field_definition['allowed_groups_fill'])) {
@@ -96,13 +94,13 @@ class AttachmentsController extends BaseController
         $entry_id = null;
 
         if ($post_hash === null) {
-            $where_clauses = ["public_id='{$this->context->database->escape_string((string)$entry_public_id)}'"];
+            $where_clauses = ["public_id='{$this->showcase->database->escape_string((string)$entry_public_id)}'"];
 
-            if ($visibility_clause = $this->context->entries_manager->visibilityWhereClause('entry_data')) {
+            if ($visibility_clause = $this->showcase->entries_manager->visibilityWhereClause('entry_data')) {
                 $where_clauses[] = $visibility_clause;
             }
 
-            $entry = $this->context->entries_repository->queryEntry(
+            $entry = $this->showcase->entries_repository->queryEntry(
                 $where_clauses,
                 ['entry_id', 'public_id', 'post_hash', 'status', 'user_id'],
             );
@@ -111,12 +109,12 @@ class AttachmentsController extends BaseController
                 $this->errorNoPermission();
             }
 
-            $this->context->entries_manager->addEntry($entry);
+            $this->showcase->entries_manager->addEntry($entry);
 
-            $entry = $this->context->entries_manager->getEntryByID($entry['entry_id']);
+            $entry = $this->showcase->entries_manager->getEntryByID($entry['entry_id']);
 
             // Files of an existing entry: whoever may edit the entry.
-            if (!$this->context->current_user->hasPermission(UserPermissions::EntriesCanUpdate) ||
+            if (!$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanUpdate) ||
                 (!$this->isEntryOwner($entry) && !$this->isEntryModerator())) {
                 $this->errorNoPermission();
             }
@@ -124,21 +122,21 @@ class AttachmentsController extends BaseController
             $entry_id = $entry->entry_id;
         } else {
             // Files of an entry being created: whoever may create entries.
-            if (!$this->context->current_user->hasPermission(UserPermissions::EntriesCanPost)) {
+            if (!$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanPost)) {
                 $this->errorNoPermission();
             }
 
-            $entry = new EntryEntity(post_hash: $post_hash, user_id: $this->context->current_user->uid);
+            $entry = new EntryEntity(post_hash: $post_hash, user_id: $this->showcase->current_user->uid);
         }
 
         if ($mybb->request_method === 'post') {
             require_once MYBB_ROOT . 'inc/functions_upload.php';
 
-            $upload_attachment_result = $this->context->attachments_manager->uploadAttachment(
+            $upload_attachment_result = $this->showcase->attachments_manager->uploadAttachment(
                 $_FILES[$field_key],
                 $entry,
                 field_id: $field->field_id,
-                field_definition: $field->field_id ? $this->context->collection_fields[$field->field_id] : [],
+                field_definition: $field->field_id ? $this->showcase->collection_fields[$field->field_id] : [],
                 do_watermark: $mybb->get_input('attachment_watermark_file', MyBB::INPUT_BOOL),
             );
 
@@ -148,7 +146,7 @@ class AttachmentsController extends BaseController
                 $this->success([
                     'id' => $upload_attachment_result['attachment_id'],
                     'path' => $upload_attachment_result['file_name'],
-                    'url' => $this->context->routing->url(
+                    'url' => $this->showcase->routing->url(
                             Routes::AttachmentDownload,
                             [
                                 'attachment_public_id' => $upload_attachment_result['public_id'],
@@ -159,7 +157,7 @@ class AttachmentsController extends BaseController
                     'size' => $upload_attachment_result['file_size'],
                     'type' => $upload_attachment_result['mime_type'],
                     'status' => 'success', // error, awaiting
-                    'message' => $this->context->language->myshowcase_attachment_upload_success,
+                    'message' => $this->showcase->language->myshowcase_attachment_upload_success,
                     'key' => $upload_attachment_result['attachment_id'],
                     'metadata' => [
                         'width' => empty($upload_attachment_result['dimensions']) ? '' : explode(
@@ -187,10 +185,10 @@ class AttachmentsController extends BaseController
 
         global $db;
 
-        $where_clauses = ["showcase_id='{$this->context->showcase->showcase_id}'"];
+        $where_clauses = ["showcase_id='{$this->showcase->showcase->showcase_id}'"];
 
         if ($post_hash === null) {
-            $entry_id = (int)($this->context->entries_repository->queryEntry(
+            $entry_id = (int)($this->showcase->entries_repository->queryEntry(
                 ["public_id='{$db->escape_string($entry_public_id ?? '')}'"],
                 ['entry_id'],
             )['entry_id'] ?? 0);
@@ -206,7 +204,7 @@ class AttachmentsController extends BaseController
 
         if ($field_key) {
             $field_id = array_filter(
-                $this->context->collection_fields,
+                $this->showcase->collection_fields,
                 fn($field_data) => $field_data['field_key'] === $field_key
             )[0]['field_id'] ?? 0;
 
@@ -214,7 +212,7 @@ class AttachmentsController extends BaseController
                 $this->errorNoPermission();
             }
 
-            $field_definition = $this->context->collection_fields[$field_id];
+            $field_definition = $this->showcase->collection_fields[$field_id];
 
             if ($field_definition['html_type'] !== FieldHtmlTypes::File ||
                 !is_member($field_definition['allowed_groups_fill'])) {
@@ -222,7 +220,7 @@ class AttachmentsController extends BaseController
             }
         }
 
-        $attachmentObjects = $this->context->attachments_repository->queryAttachments(
+        $attachmentObjects = $this->showcase->attachments_repository->queryAttachments(
             $where_clauses,
             [
                 'attachment_name',
@@ -233,7 +231,7 @@ class AttachmentsController extends BaseController
         );
 
         foreach ($attachmentObjects as $attachment_id => $attachment_data) {
-            $attachmentObjects[$attachment_id]['url'] = $this->context->routing->url(
+            $attachmentObjects[$attachment_id]['url'] = $this->showcase->routing->url(
                     Routes::AttachmentDownload,
                     [
                         'attachment_public_id' => $attachment_data['public_id'],
@@ -245,7 +243,6 @@ class AttachmentsController extends BaseController
         $this->success(array_values($attachmentObjects));
     }
 
-    #[Route('/attachment/{attachment_public_id}/{attachment_name}', name: 'attachment_view', methods: ['GET'])]
     #[NoReturn]
     public function downloadAttachment(
         string $attachment_public_id,
@@ -256,7 +253,6 @@ class AttachmentsController extends BaseController
         $this->viewThumbnail($attachment_public_id, $attachment_name);
     }
 
-    #[Route('/thumbnail/{attachment_public_id}/{attachment_name}', name: 'thumbnail_view', methods: ['GET'])]
     #[NoReturn]
     public function viewThumbnail(
         string $attachment_public_id,
@@ -269,9 +265,9 @@ class AttachmentsController extends BaseController
 
         $lang->load('messages');
 
-        $this->attachment_data = $this->context->attachments_repository->queryAttachment(
+        $this->attachment_data = $this->showcase->attachments_repository->queryAttachment(
             [
-                "showcase_id='{$this->context->showcase->showcase_id}'",
+                "showcase_id='{$this->showcase->showcase->showcase_id}'",
                 "public_id='{$db->escape_string($attachment_public_id)}'",
                 "attachment_name='{$db->escape_string($attachment_name)}'",
             ],
@@ -286,7 +282,7 @@ class AttachmentsController extends BaseController
         // Files uploaded with a form that was not saved yet have no entry. The file of an entry that no longer exists is not
         // served to anyone (AttachmentAccess::decide() answers it like an unknown file).
         if ((int)$this->attachment_data['entry_id']) {
-            $entry_data = $this->context->entries_repository->queryEntry(
+            $entry_data = $this->showcase->entries_repository->queryEntry(
                 ["entry_id='" . (int)$this->attachment_data['entry_id'] . "'"],
                 ['entry_id', 'user_id', 'post_hash', 'status']
             );
@@ -295,7 +291,7 @@ class AttachmentsController extends BaseController
                 $this->error($lang->error_invalidattachment, 404);
             }
 
-            $this->context->entries_manager->addEntry($entry_data);
+            $this->showcase->entries_manager->addEntry($entry_data);
         }
 
         hooksRun('controller_attachments_download_start', $this);
@@ -303,11 +299,11 @@ class AttachmentsController extends BaseController
         // The decision of who may get the file is AttachmentAccess::decide(), the one rule set shared with the export and
         // the import (decision D58). The file and its thumbnail answer the same, except that a thumbnail needs no download
         // permission: that is decided on what was requested, before a missing thumbnail falls back to the image below.
-        $user_id = (int)$this->context->current_user->uid;
+        $user_id = (int)$this->showcase->current_user->uid;
 
         $is_owner = $user_id > 0 && $user_id === (int)$this->attachment_data['user_id'];
 
-        $access = new AttachmentAccess($this->context);
+        $access = new AttachmentAccess($this->showcase);
 
         $attachment_types = $access->attachmentTypes();
 
@@ -327,7 +323,7 @@ class AttachmentsController extends BaseController
 
         $attachment_type_data = $access->attachmentType($this->attachment_data, $attachment_types) ?? [];
 
-        $absolute_uploads_path = mk_path_abs($this->context->showcase->attachments_uploads_path);
+        $absolute_uploads_path = mk_path_abs($this->showcase->showcase->attachments_uploads_path);
 
         // An image without a thumbnail (WebP, smaller than the thumbnail box) shows its file instead; other files show
         // the icon of their type.
@@ -346,7 +342,7 @@ class AttachmentsController extends BaseController
 
         // Only increment the download count if this is not a thumbnail
         if ($this->download_count_increase && !$this->is_thumbnail && !$is_owner) {
-            $this->context->attachments_repository->updateAttachment(
+            $this->showcase->attachments_repository->updateAttachment(
                 ['downloads' => $this->attachment_data['downloads'] + $this->download_count_increase],
                 (int)$this->attachment_data['attachment_id']
             );
@@ -446,7 +442,7 @@ class AttachmentsController extends BaseController
                 // A file shown in place of its missing thumbnail is not a download.
                 if ($this->download_count_increase) {
                     attachmentLogInsert([
-                        'user_id' => $this->context->current_user->uid,
+                        'user_id' => $this->showcase->current_user->uid,
                         'attachment_id' => $this->attachment_data['attachment_id'],
                         'ipaddress' => $mybb->session->packedip,
                         // A DATETIME column: MySQL in strict mode refuses a Unix timestamp.

@@ -8,7 +8,7 @@ use MyShowcase\Enum\CacheDataTypes;
 use MyShowcase\Enum\ContentStatuses;
 use MyShowcase\Enum\Routes;
 use MyShowcase\Enum\UserPermissions;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\ExternalUrl;
 
 /**
@@ -33,7 +33,7 @@ final class AttachmentAccess
     /** @var array<int, array<string, mixed>|null> the entry rows read by this instance, by entry id */
     private array $entries = [];
 
-    public function __construct(private readonly ShowcaseContext $context)
+    public function __construct(private readonly Showcase $showcase)
     {
     }
 
@@ -45,7 +45,7 @@ final class AttachmentAccess
      */
     public function ownBases(): array
     {
-        return array_values(array_unique(array_filter([$this->context->routing->plainBase(), $this->context->routing->friendlyBase()], static fn(string $base): bool => $base !== '')));
+        return array_values(array_unique(array_filter([$this->showcase->routing->plainBase(), $this->showcase->routing->friendlyBase()], static fn(string $base): bool => $base !== '')));
     }
 
     /**
@@ -55,7 +55,7 @@ final class AttachmentAccess
      */
     public function publicUrl(string $public_id, string $attachment_name): string
     {
-        $url = $this->context->routing->url(
+        $url = $this->showcase->routing->url(
             Routes::AttachmentDownload,
             ['attachment_public_id' => $public_id, 'attachment_name' => $attachment_name]
         );
@@ -82,7 +82,7 @@ final class AttachmentAccess
      */
     public function attachmentTypes(): array
     {
-        return $this->context->cache_manager->get(CacheDataTypes::AttachmentTypes)[$this->context->showcase->showcase_id] ?? [];
+        return $this->showcase->cache_manager->get(CacheDataTypes::AttachmentTypes)[$this->showcase->showcase->showcase_id] ?? [];
     }
 
     /**
@@ -106,7 +106,7 @@ final class AttachmentAccess
      */
     public function decide(array $attachment, bool $thumbnail, array $types): string
     {
-        $user = $this->context->current_user;
+        $user = $this->showcase->current_user;
 
         $is_owner = (int)$user->uid > 0 && (int)$user->uid === (int)$attachment['user_id'];
 
@@ -123,7 +123,7 @@ final class AttachmentAccess
                 return self::HIDDEN;
             }
 
-            if (!$this->context->entries_manager->canViewStatus((int)$entry['status'], (int)$entry['user_id'])) {
+            if (!$this->showcase->entries_manager->canViewStatus((int)$entry['status'], (int)$entry['user_id'])) {
                 return self::HIDDEN;
             }
 
@@ -194,7 +194,7 @@ final class AttachmentAccess
     private function entryOf(int $entry_id): ?array
     {
         if (!array_key_exists($entry_id, $this->entries)) {
-            $row = $this->context->entries_repository->queryEntry(
+            $row = $this->showcase->entries_repository->queryEntry(
                 ["entry_id='" . $entry_id . "'"],
                 ['entry_id', 'user_id', 'status']
             );
@@ -280,7 +280,7 @@ final class AttachmentAccess
 
         $name = rawurldecode($parts[2]);
 
-        $expected = $this->context->routing->path(
+        $expected = $this->showcase->routing->path(
             Routes::AttachmentDownload,
             ['attachment_public_id' => $public_id, 'attachment_name' => $name]
         );
@@ -289,11 +289,11 @@ final class AttachmentAccess
             return null;
         }
 
-        $database = $this->context->database;
+        $database = $this->showcase->database;
 
-        $row = $this->context->attachments_repository->queryAttachment(
+        $row = $this->showcase->attachments_repository->queryAttachment(
             [
-                "showcase_id='" . (int)$this->context->showcase->showcase_id . "'",
+                "showcase_id='" . (int)$this->showcase->showcase->showcase_id . "'",
                 "public_id='" . $database->escape_string($public_id) . "'",
                 "attachment_name='" . $database->escape_string($name) . "'",
             ],

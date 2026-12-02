@@ -7,7 +7,12 @@ namespace MyShowcase\Service;
 use MyShowcase\Enum\FolderVisibilities;
 use MyShowcase\Repository\FolderEntriesRepository;
 use MyShowcase\Repository\FoldersRepository;
-use MyShowcase\ShowcaseContext;
+use DB_MySQLi;
+use DB_PgSQL;
+use DB_SQLite;
+use MyShowcase\Entity\ShowcaseEntity;
+use MysqlPdoDbDriver;
+use PostgresPdoDbDriver;
 /**
  * Domain operations for flat folders and folder-entry memberships (Batch 1: persistence only).
  */
@@ -22,15 +27,16 @@ class FoldersManager
     private FolderEntriesRepository $entries;
 
     public function __construct(
-        private readonly ShowcaseContext $context,
+        private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
+        private readonly ShowcaseEntity $showcase,
     ) {
-        $this->folders = new FoldersRepository($this->context->database, $this->context->showcase);
-        $this->entries = new FolderEntriesRepository($this->context->database, $this->context->showcase);
+        $this->folders = new FoldersRepository($this->database, $this->showcase);
+        $this->entries = new FolderEntriesRepository($this->database, $this->showcase);
     }
 
     public function createFolder(int $owner_user_id, string $name, string $description = '', int $visibility = FolderVisibilities::Public): int|false
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         if ($owner_user_id <= 0) {
             return false;
@@ -88,7 +94,7 @@ class FoldersManager
         string $description,
         int $visibility
     ): bool {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         $name = trim($name);
 
@@ -130,7 +136,7 @@ class FoldersManager
    */
     public function deleteFolder(int $folder_id, int $owner_user_id): bool
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         return $this->withShowcaseLock(
             $showcase_id,
@@ -158,7 +164,7 @@ class FoldersManager
 
     public function addEntryToFolder(int $folder_id, int $entry_id): bool
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         return $this->withShowcaseLock(
             $showcase_id,
@@ -199,7 +205,7 @@ class FoldersManager
      */
     public function reorderFolders(array $folder_ids, int $owner_user_id): bool
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         if ($folder_ids === []) {
             return true;
@@ -249,7 +255,7 @@ class FoldersManager
      */
     public function reorderMemberships(int $folder_id, array $folder_entry_ids): bool
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         if ($folder_entry_ids === []) {
             return true;
@@ -299,7 +305,7 @@ class FoldersManager
      */
     public function listMembershipsOrdered(int $folder_id): array
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         $folder = $this->folders->queryFolder(
             ["folder_id='{$folder_id}'", "showcase_id='{$showcase_id}'"],
@@ -321,7 +327,7 @@ class FoldersManager
 
     public function removeEntryFromFolder(int $folder_id, int $entry_id): bool
     {
-        $showcase_id = (int)$this->context->showcase->showcase_id;
+        $showcase_id = (int)$this->showcase->showcase_id;
 
         return $this->withShowcaseLock(
             $showcase_id,
@@ -344,11 +350,11 @@ class FoldersManager
 
     public function getFolderByPublicId(string $public_id): array
     {
-        $escaped = $this->context->database->escape_string($public_id);
+        $escaped = $this->database->escape_string($public_id);
 
         return $this->folders->queryFolder([
             "public_id='{$escaped}'",
-            "showcase_id='{$this->context->showcase->showcase_id}'",
+            "showcase_id='{$this->showcase->showcase_id}'",
         ]);
     }
 
@@ -360,12 +366,12 @@ class FoldersManager
 
         $table = 'myshowcase_data' . $showcase_id;
 
-        if (!$this->context->database->table_exists($table)) {
+        if (!$this->database->table_exists($table)) {
             return false;
         }
 
-        $row = $this->context->database->fetch_array(
-            $this->context->database->simple_select($table, 'entry_id', "entry_id='{$entry_id}'", ['limit' => 1])
+        $row = $this->database->fetch_array(
+            $this->database->simple_select($table, 'entry_id', "entry_id='{$entry_id}'", ['limit' => 1])
         );
 
         return !empty($row);

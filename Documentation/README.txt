@@ -28,20 +28,17 @@ database engine your board runs on. You do not have to run any SQL by hand.
 
 PluginLibrary 13 or higher: <mybb_root>/inc/plugins/pluginlibrary.php
 
-Composer packages (run this once after uploading the files, and again after every upgrade):
-1) Open a terminal in the plugin folder:
-   cd <mybb_root>/inc/plugins/myshowcase
-2) Run:
-   composer install
-   This creates <mybb_root>/inc/plugins/myshowcase/vendor/. If Composer is not installed on your
-   server, run the command on your own computer and upload the vendor folder to the same place.
-   The files composer.json and composer.lock in that folder tell Composer what to install.
+MyBB vendor (required): <mybb_root>/inc/vendor/ from a normal MyBB 1.9 installation. The plugin uses MyBB's
+Symfony routing, HTTP foundation, string, and event dispatcher classes from that tree. Do not delete inc/vendor/.
 
-The plugin does not install its own copy of Twig, symfony/http-foundation, symfony/routing,
-symfony/string or symfony/event-dispatcher. It uses the copies that MyBB 1.9 already ships in
-<mybb_root>/inc/vendor/ (Twig 3 and symfony/http-foundation among them), so a MyBB 1.9 board
-is required. Only the packages MyBB does not ship (symfony/form and symfony/dependency-injection, plus
-what they need) are installed in the plugin's vendor folder.
+Plugin Composer (not used): MyShowcase no longer ships or requires composer.json, composer.lock, or
+inc/plugins/myshowcase/vendor/. After upgrading from older builds, manually remove obsolete
+inc/plugins/myshowcase/vendor/ if it is still on disk. Never remove MyBB's inc/vendor/.
+
+PHP extensions: GD and Fileinfo (see php.ini / hosting control panel).
+
+Development PHPStan (optional, not part of the plugin runtime): run from a machine that has the PHPStan PHAR or an
+executable from a MyBB dev checkout; set MYBB_BOARD_ROOT to a MyBB 1.9 tree with inc/vendor/. See Upload/inc/plugins/myshowcase/ARCHITECTURE.md.
 
 ============================================================================================
 Installation:
@@ -76,7 +73,7 @@ Upgrading earlier 3.0 development installs:
 This applies to a board that ran a 3.0 development build of the plugin (field sets were
 renamed to collections during 3.0 development). Back up your database first, then:
 1) Upload the files
-2) Run composer install in <mybb_root>/inc/plugins/myshowcase (see Requirements above)
+2) Remove any obsolete inc/plugins/myshowcase/vendor/ left from older builds (not MyBB inc/vendor/)
 3) Deactivate and activate the plugin in ACP > Configuration > Plugins
 
 When you activate the plugin it updates the database by itself:

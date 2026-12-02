@@ -16,17 +16,14 @@ declare(strict_types=1);
 
 namespace MyShowcase\Util;
 
-use MyShowcase\Container;
 use MyShowcase\Showcase;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
 
 readonly class BuildShowcase
 {
     public function getShowcase(?int $showcaseId = null, ?string $routeIdentifier = null): Showcase
     {
-        $container = (new Container($showcaseId, $routeIdentifier))->container;
+        global $db, $mybb, $cache, $lang;
 
-        /** @var ContainerBuilder $container */
-        return $container->get('showcase');
+        return new Showcase($db, $mybb, $cache, $lang, $showcaseId, $routeIdentifier);
     }
 }

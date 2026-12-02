@@ -15,7 +15,7 @@ use MyShowcase\Enum\UserPermissions;
 use MyShowcase\Event\EventDispatcher;
 use MyShowcase\Entity\CommentEntity;
 use MyShowcase\Repository\CommentsRepository;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\StringUtil;
 use MysqlPdoDbDriver;
 use PostgresPdoDbDriver;
@@ -63,7 +63,7 @@ class CommentsManager
     ];
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
         //private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
         //private readonly User $current_user,
         //private readonly EventDispatcher $event_dispatcher,
@@ -165,7 +165,7 @@ class CommentsManager
      */
     public function validateSetError(string $error, array $data = []): void
     {
-        $this->validation_errors[$error] = $data ? $this->context->language->sprintf($error, ...$data) : $error;
+        $this->validation_errors[$error] = $data ? $this->showcase->language->sprintf($error, ...$data) : $error;
     }
 
     /**
@@ -187,26 +187,26 @@ class CommentsManager
         $comment = $this->validation_data;
 
         if ($comment === null) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_comment_not_set);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_comment_not_set);
 
             return false;
         }
 
         if (isset($comment->message)) {
-            if ($this->context->showcase->parser_affects_message_length_in_comments) {
+            if ($this->showcase->showcase->parser_affects_message_length_in_comments) {
                 $message_length = my_strlen($comment->message);
             } else {
                 $message_length = my_strlen((new StringUtil())->stripCodes($comment->message));
             }
 
-            $minimum_length = (int)$this->context->showcase->comments_message_minimum_length;
+            $minimum_length = (int)$this->showcase->showcase->comments_message_minimum_length;
 
             // A maximum of 0 means no limit.
-            $maximum_length = (int)$this->context->showcase->comments_message_maximum_length;
+            $maximum_length = (int)$this->showcase->showcase->comments_message_maximum_length;
 
             if ($message_length < $minimum_length || ($maximum_length > 0 && $message_length > $maximum_length)) {
                 $this->validateSetError(
-                    $this->context->language->myshowcase_validation_errors_comment_invalid_message_length,
+                    $this->showcase->language->myshowcase_validation_errors_comment_invalid_message_length,
                     [
                         my_number_format($minimum_length),
                         $maximum_length > 0 ? my_number_format($maximum_length) : '∞',
@@ -215,10 +215,10 @@ class CommentsManager
             }
         }
 
-        if ($this->context->showcase->comments_allow_post_icons && !empty($comment->icon_id) &&
+        if ($this->showcase->showcase->comments_allow_post_icons && !empty($comment->icon_id) &&
             $comment->icon_id !== self::POST_ICON_NONE &&
-            !isset($this->context->mybb->cache->read('posticons')[$comment->icon_id])) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_comment_invalid_icon);
+            !isset($this->showcase->mybb->cache->read('posticons')[$comment->icon_id])) {
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_comment_invalid_icon);
         }
 
         if (isset($comment->status) && !in_array(
@@ -230,7 +230,7 @@ class CommentsManager
                 ],
                 true
             )) {
-            $this->validateSetError($this->context->language->myshowcase_validation_errors_comment_status_invalid);
+            $this->validateSetError($this->showcase->language->myshowcase_validation_errors_comment_status_invalid);
         }
 
         $this->validated = true;
@@ -276,20 +276,20 @@ class CommentsManager
         ];
 
         if ($isUpdate) {
-            $return_data['public_id'] = $this->context->comments_repository->queryComment(
+            $return_data['public_id'] = $this->showcase->comments_repository->queryComment(
                 ["comment_id='{$this->comment_id}'"],
                 ['public_id'],
             )['public_id'] ?? '';
 
             $insert_data['update_dateline'] = new \DateTime('@' . TIME_NOW);
 
-            $insert_data['edit_user_id'] = $this->context->current_user->uid;
+            $insert_data['edit_user_id'] = $this->showcase->current_user->uid;
         } else {
             do {
                 $public_id = (new StringUtil())->generatePublicId();
 
-                $unique_found = !$this->context->comments_repository->queryComment(
-                    ["public_id='{$this->context->database->escape_string($public_id)}'"]
+                $unique_found = !$this->showcase->comments_repository->queryComment(
+                    ["public_id='{$this->showcase->database->escape_string($public_id)}'"]
                 );
             } while (!$unique_found);
 
@@ -297,24 +297,24 @@ class CommentsManager
 
             $insert_data['dateline'] = $comment->dateline ?? new \DateTime('@' . TIME_NOW);
 
-            $insert_data['username'] = $this->context->current_user->username ?? '';
+            $insert_data['username'] = $this->showcase->current_user->username ?? '';
         }
 
         $hookArguments = hooksRun('data_handler_comment_insert_update_start', $hookArguments);
 
         if ($isUpdate) {
-            $this->context->comments_repository->updateComment($insert_data, $this->comment_id);
+            $this->showcase->comments_repository->updateComment($insert_data, $this->comment_id);
         } else {
-            $this->comment_id = $this->context->comments_repository->insertComment($insert_data);
+            $this->comment_id = $this->showcase->comments_repository->insertComment($insert_data);
         }
 
         $return_data['comment_id'] = $this->comment_id;
 
         // Assign any uploaded attachments with the specific post_hash to the newly created comment.
         if (!$isUpdate && !empty($comment->post_hash)) {
-            $this->context->attachments_repository->linkAttachmentsByPostHash(
+            $this->showcase->attachments_repository->linkAttachmentsByPostHash(
                 $comment->post_hash,
-                (int)$this->context->current_user->uid,
+                (int)$this->showcase->current_user->uid,
                 ['comment_id' => $this->comment_id, 'post_hash' => '']
             );
         }

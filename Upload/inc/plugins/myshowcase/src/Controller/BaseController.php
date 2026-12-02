@@ -35,13 +35,12 @@ use MyShowcase\Routing\Routing;
 use MyShowcase\Service\CacheManager;
 use MyShowcase\Service\LanguageSelection;
 use MyShowcase\Service\TemplateSelection;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\StringUtil;
 use MyShowcase\ValueObjects\EntryCustomField;
 use Twig\Error\LoaderError;
 use Twig\Error\RuntimeError;
 use Twig\Error\SyntaxError;
-
 use function MyShowcase\Plugin\Functions\hooksRun;
 use function MyShowcase\Plugin\Functions\loadLanguage;
 use const MyShowcase\VERSION_CODE;
@@ -66,7 +65,7 @@ abstract class BaseController
     private ?string $request_post_hash = null;
 
     public function __construct(
-        public readonly ShowcaseContext $context,
+        public readonly Showcase $showcase,
         protected readonly bool $is_api_request = false,
     ) {
         if (SHOWCASE_FILE_VERSION_CODE < VERSION_CODE) {
@@ -78,10 +77,9 @@ abstract class BaseController
 
         loadLanguage();
 
-        foreach (LanguageSelection::sectionsForShowcase($this->context->showcase) as $languageSection) {
+        foreach (LanguageSelection::sectionsForShowcase($this->showcase->showcase) as $languageSection) {
             loadLanguage($languageSection, false, true);
         }
-
     }
 
     /**
@@ -91,14 +89,14 @@ abstract class BaseController
      */
     protected function verifyPassword(bool $plain_denial = false): void
     {
-        if ($this->context->showcase->password === '') {
+        if ($this->showcase->showcase->password === '') {
             return;
         }
 
         $repo = new AccessLogsRepository(
-            $this->context->database,
-            $this->context->event_dispatcher,
-            $this->context->showcase
+            $this->showcase->database,
+            $this->showcase->event_dispatcher,
+            $this->showcase->showcase
         );
 
         if ($this->isPasswordAccessGranted($repo)) {
@@ -111,7 +109,7 @@ abstract class BaseController
 
             header('Content-Type: text/plain; charset=UTF-8');
 
-            echo $this->context->language->myshowcase_password_gate_denied
+            echo $this->showcase->language->myshowcase_password_gate_denied
                 ?? 'Access denied. Enter the showcase password on the showcase page first.';
 
             exit;
@@ -120,11 +118,11 @@ abstract class BaseController
         $display_error = false;
         $locked = false;
 
-        if ($this->context->mybb->request_method === 'post') {
-            if ((int)$this->context->current_user->uid < 1 && $this->guestIsLockedOut($repo)) {
+        if ($this->showcase->mybb->request_method === 'post') {
+            if ((int)$this->showcase->current_user->uid < 1 && $this->guestIsLockedOut($repo)) {
                 // too many wrong passwords from this address: the password is not even checked (decision D297)
                 $locked = true;
-            } elseif (!password_verify((string)$this->context->mybb->get_input('password'), $this->context->showcase->password)) {
+            } elseif (!password_verify((string)$this->showcase->mybb->get_input('password'), $this->showcase->showcase->password)) {
                 // the showcase password is stored as a hash (decision D306): the typed value is verified, never compared
                 $display_error = true;
 
@@ -136,7 +134,7 @@ abstract class BaseController
         }
 
         output_page(
-            $this->context->render_manager->templateGet(
+            $this->showcase->render_manager->templateGet(
                 'pageAccess',
                 [
                     'display_error' => $display_error,
@@ -151,19 +149,19 @@ abstract class BaseController
 
     private function isPasswordAccessGranted(AccessLogsRepository $repo): bool
     {
-        if ((int)$this->context->current_user->uid < 1) {
+        if ((int)$this->showcase->current_user->uid < 1) {
             return $this->guestHasGrant();
         }
 
         $where_clauses = [
-            "user_id='{$this->context->current_user->uid}'",
+            "user_id='{$this->showcase->current_user->uid}'",
             "is_valid='" . self::PASSWORD_IS_VALID . "'",
             // the access log's dateline is a DATETIME in UTC: the window is compared as the same kind of value that is written (D285)
-            "dateline>'" . gmdate('Y-m-d H:i:s', TIME_NOW - $this->context->showcase->password_minutes_interval * 60) . "'",
+            "dateline>'" . gmdate('Y-m-d H:i:s', TIME_NOW - $this->showcase->showcase->password_minutes_interval * 60) . "'",
         ];
 
-        if ($this->context->showcase->password_ip_check) {
-            $where_clauses[] = "ipaddress={$this->context->database->escape_binary($this->context->mybb->session->packedip)}";
+        if ($this->showcase->showcase->password_ip_check) {
+            $where_clauses[] = "ipaddress={$this->showcase->database->escape_binary($this->showcase->mybb->session->packedip)}";
         }
 
         return (bool)$repo->queryAccessLogsCount($where_clauses);
@@ -174,19 +172,19 @@ abstract class BaseController
      */
     private function guestHasGrant(): bool
     {
-        $name = str_replace([' ', "\n", "\r"], '', (string)$this->context->mybb->settings['cookieprefix'])
-            . PasswordGrant::cookieName((int)$this->context->showcase->showcase_id);
+        $name = str_replace([' ', "\n", "\r"], '', (string)$this->showcase->mybb->settings['cookieprefix'])
+            . PasswordGrant::cookieName((int)$this->showcase->showcase->showcase_id);
 
         $cookie = $_COOKIE[$name] ?? '';
 
         return is_string($cookie) && PasswordGrant::valid(
             $cookie,
             $this->passwordSecret(),
-            (int)$this->context->showcase->showcase_id,
-            (string)$this->context->showcase->password,
+            (int)$this->showcase->showcase->showcase_id,
+            (string)$this->showcase->showcase->password,
             $this->passwordGrantIp(),
             TIME_NOW,
-            (bool)$this->context->showcase->password_ip_check
+            (bool)$this->showcase->showcase->password_ip_check
         );
     }
 
@@ -199,8 +197,8 @@ abstract class BaseController
         $where_clauses = [
             "user_id='0'",
             "is_valid='" . self::PASSWORD_IS_INVALID . "'",
-            "dateline>'" . gmdate('Y-m-d H:i:s', TIME_NOW - $this->context->showcase->password_minutes_interval * 60) . "'",
-            "ipaddress={$this->context->database->escape_binary($this->context->mybb->session->packedip)}",
+            "dateline>'" . gmdate('Y-m-d H:i:s', TIME_NOW - $this->showcase->showcase->password_minutes_interval * 60) . "'",
+            "ipaddress={$this->showcase->database->escape_binary($this->showcase->mybb->session->packedip)}",
         ];
 
         return $repo->queryAccessLogsCount($where_clauses) >= self::GUEST_ATTEMPT_LIMIT;
@@ -209,11 +207,11 @@ abstract class BaseController
     /** The address a grant is bound to, as text: '' without the showcase's IP check (decision D296). */
     private function passwordGrantIp(): string
     {
-        if (!$this->context->showcase->password_ip_check) {
+        if (!$this->showcase->showcase->password_ip_check) {
             return '';
         }
 
-        return (string)my_inet_ntop($this->context->mybb->session->packedip);
+        return (string)my_inet_ntop($this->showcase->mybb->session->packedip);
     }
 
     private function passwordSecret(): string
@@ -226,25 +224,25 @@ abstract class BaseController
     private function recordPasswordAccess(AccessLogsRepository $repo, bool $is_valid = true): void
     {
         $repo->insertAccessLog([
-            'user_id' => $this->context->current_user->uid,
+            'user_id' => $this->showcase->current_user->uid,
             // a DATETIME column: a DateTime value is written in the form each engine takes (an integer is not one on MySQL)
             // the access log's dateline is a DATETIME in UTC: both the write and the window of the check are gmdate() values (D285)
             'dateline' => gmdate('Y-m-d H:i:s', TIME_NOW),
             'is_valid' => $is_valid ? self::PASSWORD_IS_VALID : self::PASSWORD_IS_INVALID,
-            'ipaddress' => $this->context->mybb->session->packedip,
+            'ipaddress' => $this->showcase->mybb->session->packedip,
         ]);
 
-        if ($is_valid && (int)$this->context->current_user->uid < 1) {
+        if ($is_valid && (int)$this->showcase->current_user->uid < 1) {
             // a guest's grant is the cookie of this showcase, for the interval (decision D296)
-            $seconds = (int)$this->context->showcase->password_minutes_interval * 60;
+            $seconds = (int)$this->showcase->showcase->password_minutes_interval * 60;
 
             my_setcookie(
-                PasswordGrant::cookieName((int)$this->context->showcase->showcase_id),
+                PasswordGrant::cookieName((int)$this->showcase->showcase->showcase_id),
                 PasswordGrant::value(
                     $this->passwordSecret(),
-                    (int)$this->context->showcase->showcase_id,
+                    (int)$this->showcase->showcase->showcase_id,
                     TIME_NOW + $seconds,
-                    (string)$this->context->showcase->password,
+                    (string)$this->showcase->showcase->password,
                     $this->passwordGrantIp()
                 ),
                 $seconds,
@@ -253,26 +251,26 @@ abstract class BaseController
         }
 
         if ($is_valid) {
-            $this->context->mybb->request_method = 'get';
+            $this->showcase->mybb->request_method = 'get';
         }
     }
 
     /** Whether the user moderates the entries of this showcase (EntriesManager::isModerator(), the entries area). */
     protected function isEntryModerator(): bool
     {
-        return $this->context->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES);
+        return $this->showcase->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_ENTRIES);
     }
 
     /** Whether the user moderates the comments of this showcase (EntriesManager::isModerator(), the comments area). */
     protected function isCommentModerator(): bool
     {
-        return $this->context->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_COMMENTS);
+        return $this->showcase->entries_manager->isModerator(EntriesManager::MODERATOR_AREA_COMMENTS);
     }
 
     /** Whether the user may run a moderation action, which needs $permission, on the entry. */
     protected function mayModerateEntry(EntryEntity $entry, string $permission): bool
     {
-        if (!$this->context->current_user->hasPermission($permission)) {
+        if (!$this->showcase->current_user->hasPermission($permission)) {
             return false;
         }
 
@@ -282,18 +280,18 @@ abstract class BaseController
     /** Whether the user may run a moderation action, which needs $permission, on the comment. */
     protected function mayModerateComment(CommentEntity $comment, string $permission): bool
     {
-        if (!$this->context->current_user->hasPermission($permission)) {
+        if (!$this->showcase->current_user->hasPermission($permission)) {
             return false;
         }
 
-        $user_id = (int)$this->context->current_user->uid;
+        $user_id = (int)$this->showcase->current_user->uid;
 
         return ($user_id > 0 && (int)$comment->user_id === $user_id) || $this->isCommentModerator();
     }
 
     protected function isEntryOwner(EntryEntity $entry): bool
     {
-        $user_id = (int)$this->context->current_user->uid;
+        $user_id = (int)$this->showcase->current_user->uid;
 
         return $user_id > 0 && (int)$entry->user_id === $user_id;
     }
@@ -301,26 +299,26 @@ abstract class BaseController
     /** SQL condition on entry_data.status: the entries of this showcase the user may see. */
     protected function entryVisibilityClause(string $alias = 'entry_data'): string
     {
-        return $this->context->entries_manager->visibilityWhereClause($alias);
+        return $this->showcase->entries_manager->visibilityWhereClause($alias);
     }
 
     protected function isEntryVisible(EntryEntity $entry): bool
     {
-        return $this->context->entries_manager->canViewStatus((int)$entry->status, (int)$entry->user_id);
+        return $this->showcase->entries_manager->canViewStatus((int)$entry->status, (int)$entry->user_id);
     }
 
     protected function commentVisibilityClause(string $alias = 'comment_data'): string
     {
-        return $this->context->entries_manager->commentVisibilityWhereClause($alias);
+        return $this->showcase->entries_manager->commentVisibilityWhereClause($alias);
     }
 
     public function verifyPermission(?string $entry_public_id = null, ?string $comment_public_id = null): int
     {
-        if (!$this->context->current_user->hasPermission(UserPermissions::MainCanView)) {
+        if (!$this->showcase->current_user->hasPermission(UserPermissions::MainCanView)) {
             return self::NO_PERMISSION;
         }
 
-        if (!$this->context->current_user->hasPermission(UserPermissions::EntriesCanView) && !$this->isEntryModerator()) {
+        if (!$this->showcase->current_user->hasPermission(UserPermissions::EntriesCanView) && !$this->isEntryModerator()) {
             return self::NO_PERMISSION;
         }
 
@@ -331,8 +329,8 @@ abstract class BaseController
         }
 
         if ($comment_public_id !== null) {
-            if (!$this->context->showcase->comments_enable ||
-                !$this->context->current_user->hasPermission(UserPermissions::CommentsCanView)
+            if (!$this->showcase->showcase->comments_enable ||
+                !$this->showcase->current_user->hasPermission(UserPermissions::CommentsCanView)
             ) {
                 return self::NO_PERMISSION;
             }
@@ -367,7 +365,7 @@ abstract class BaseController
     private function resolveEntryByPublicId(string $entry_public_id): ?EntryEntity
     {
         return $this->loadEntryFromClauses([
-            "entry_data.public_id='{$this->context->database->escape_string($entry_public_id)}'",
+            "entry_data.public_id='{$this->showcase->database->escape_string($entry_public_id)}'",
             $this->entryVisibilityClause(),
         ]);
     }
@@ -379,8 +377,8 @@ abstract class BaseController
 
     private function loadEntryFromClauses(array $where_clauses): ?EntryEntity
     {
-        $raw = $this->context->entries_repository->fetchEntry(
-            $this->context->custom_fields_collection,
+        $raw = $this->showcase->entries_repository->fetchEntry(
+            $this->showcase->custom_fields_collection,
             $where_clauses
         );
 
@@ -388,10 +386,10 @@ abstract class BaseController
             return null;
         }
 
-        $this->context->entries_manager->addEntry($raw);
+        $this->showcase->entries_manager->addEntry($raw);
 
         /** @var EntryEntity $entry */
-        $entry = $this->context->entries_manager->getEntryByID($raw['entry_id']);
+        $entry = $this->showcase->entries_manager->getEntryByID($raw['entry_id']);
 
         $this->entry_id = $entry->entry_id;
 
@@ -403,10 +401,10 @@ abstract class BaseController
      */
     private function resolveComment(string $comment_public_id, ?EntryEntity $entry): array|int
     {
-        $comments_repository = new CommentsRepository($this->context->database, $this->context->showcase);
+        $comments_repository = new CommentsRepository($this->showcase->database, $this->showcase->showcase);
 
         $comment_data = $comments_repository->queryComment(
-            ["public_id='{$this->context->database->escape_string($comment_public_id)}'"],
+            ["public_id='{$this->showcase->database->escape_string($comment_public_id)}'"],
             ['comment_id', 'entry_id', 'status', 'user_id', 'dateline'],
         );
 
@@ -420,10 +418,10 @@ abstract class BaseController
             $entry = $this->resolveEntryById((int)$comment_data['entry_id']);
         }
 
-        $this->context->comments_manager->addComment($comment_data);
+        $this->showcase->comments_manager->addComment($comment_data);
 
         /** @var CommentEntity $comment */
-        $comment = $this->context->comments_manager->getComments()->offsetGet($this->comment_id);
+        $comment = $this->showcase->comments_manager->getComments()->offsetGet($this->comment_id);
 
         return [$entry, $comment];
     }
@@ -435,7 +433,7 @@ abstract class BaseController
 
     private function isCommentAccessible(CommentEntity $comment): bool
     {
-        return $this->context->entries_manager->canViewCommentStatus((int)$comment->status, (int)$comment->user_id);
+        return $this->showcase->entries_manager->canViewCommentStatus((int)$comment->status, (int)$comment->user_id);
     }
 
     #[NoReturn]
@@ -448,18 +446,18 @@ abstract class BaseController
                 $this->errorNoPermission();
                 break;
             case self::INVALID_ENTRY:
-                $this->error($this->context->language->myshowcase_report_error_invalid_entry, 404);
+                $this->error($this->showcase->language->myshowcase_report_error_invalid_entry, 404);
                 break;
             case self::INVALID_COMMENT:
                 // A hidden comment answers exactly like a missing one: no redirect to its position.
-                $this->error($this->context->language->myshowcase_report_error_invalid_comment, 404);
+                $this->error($this->showcase->language->myshowcase_report_error_invalid_comment, 404);
         }
 
         /** @var EntryEntity $entry */
-        $entry = $this->context->entries_manager->getEntryByID($this->entry_id);
+        $entry = $this->showcase->entries_manager->getEntryByID($this->entry_id);
 
         /** @var CommentEntity $comment_data */
-        $comment_data = $this->context->comments_manager->getComments()->offsetGet($this->comment_id);
+        $comment_data = $this->showcase->comments_manager->getComments()->offsetGet($this->comment_id);
 
         $redirect_url = $comment_public_id
             ? $this->buildCommentRedirectUrl($entry, $comment_data, $comment_public_id)
@@ -477,13 +475,13 @@ abstract class BaseController
     ): string {
         $where_clauses = [
             "entry_id='{$entry->entry_id}'",
-            "showcase_id='{$this->context->showcase->showcase_id}'",
+            "showcase_id='{$this->showcase->showcase->showcase_id}'",
             "dateline<='" . date('Y-m-d H:i:s', $comment_data->dateline->getTimestamp()) . "'",
         ];
 
         $where_clauses[] = $this->commentVisibilityClause();
 
-        $comments_repository = new CommentsRepository($this->context->database, $this->context->showcase);
+        $comments_repository = new CommentsRepository($this->showcase->database, $this->showcase->showcase);
         $total_comments = $comments_repository->queryCommentCount($where_clauses);
 
         $url_params = [
@@ -498,16 +496,16 @@ abstract class BaseController
             $url_params['page'] = $current_page;
         }
 
-        return $this->context->routing->url(Routes::EntryView, $url_params)
+        return $this->showcase->routing->url(Routes::EntryView, $url_params)
             . '#' . $comment_public_id;
     }
 
     private function buildEntryRedirectUrl(EntryEntity $entry): string
     {
-        return $this->context->routing->url(
+        return $this->showcase->routing->url(
                 Routes::EntryView,
                 array_merge(
-                    $this->context->render_manager->url_params,
+                    $this->showcase->render_manager->url_params,
                     [
                         'entry_public_id' => $entry->public_id,
                         'entry_slug_custom' => $entry->entry_slug_custom,
@@ -519,7 +517,7 @@ abstract class BaseController
 
     private function calculateCommentPage(int $total_comments): int
     {
-        $per_page = $this->context->showcase->comments_per_page;
+        $per_page = $this->showcase->showcase->comments_per_page;
 
         if (($total_comments % $per_page) === 0) {
             return $total_comments / $per_page;
@@ -530,27 +528,27 @@ abstract class BaseController
 
     public function forcedFieldBreadcrumb(?int $user_id = null): void
     {
-        if ($this->context->showcase->main_filter_force_field !== FilterFields::UserID || $user_id === null) {
+        if ($this->showcase->showcase->main_filter_force_field !== FilterFields::UserID || $user_id === null) {
             return;
         }
 
         $user_data = get_user($user_id);
 
         if (empty($user_data['uid']) ||
-            (empty($this->context->mybb->usergroup['canviewprofiles']) &&
-                (int)$user_data['uid'] !== $this->context->current_user->uid)
+            (empty($this->showcase->mybb->usergroup['canviewprofiles']) &&
+                (int)$user_data['uid'] !== $this->showcase->current_user->uid)
         ) {
             $this->errorNoPermission();
         }
 
-        $this->context->language->load('member');
+        $this->showcase->language->load('member');
 
         add_breadcrumb(
-            $this->context->language->sprintf(
-                $this->context->language->nav_profile,
+            $this->showcase->language->sprintf(
+                $this->showcase->language->nav_profile,
                 htmlspecialchars_uni($user_data['username'])
             ),
-            $this->context->mybb->settings['bburl'] . '/' . get_profile_link($user_data['uid'])
+            $this->showcase->mybb->settings['bburl'] . '/' . get_profile_link($user_data['uid'])
         );
     }
 
@@ -567,8 +565,8 @@ abstract class BaseController
             $field->getParsedValue();
         }
 
-        $attachment_types = (new CacheManager($this->context->database, $this->context->mybb->cache))
-            ->get(CacheDataTypes::AttachmentTypes)[$this->context->showcase->showcase_id] ?? [];
+        $attachment_types = (new CacheManager($this->showcase->database, $this->showcase->mybb->cache))
+            ->get(CacheDataTypes::AttachmentTypes)[$this->showcase->showcase->showcase_id] ?? [];
 
         /** @var FieldsInterface $field */
         foreach ($entry->getFields() as $field) {
@@ -593,22 +591,22 @@ abstract class BaseController
 
             $field
                 ->valuesBuild(
-                    $this->context->attachments_manager,
-                    $this->context->attachments_repository,
+                    $this->showcase->attachments_manager,
+                    $this->showcase->attachments_repository,
                     $entry,
                     $field->field_definition['collection_id'],
-                    $this->context->mybb->input
+                    $this->showcase->mybb->input
                 );
 
             if ($is_create_update_page) {
                 if ($field->getAttachments()->count() > 0) {
-                    $this->context->render_manager->prepareAttachmentEntitiesForDisplay(
+                    $this->showcase->render_manager->prepareAttachmentEntitiesForDisplay(
                         $entry,
                         $field->getAttachments()
                     );
                 }
             } else {
-                $field->attachmentsBuild($this->context->render_manager, $entry);
+                $field->attachmentsBuild($this->showcase->render_manager, $entry);
             }
 
             if ($field->field_definition['html_type'] === FieldHtmlTypes::File) {
@@ -648,7 +646,7 @@ abstract class BaseController
 
         $code_buttons = $smiles_inserter = '';
 
-        $this->context->render_manager->editorBuild(
+        $this->showcase->render_manager->editorBuild(
             $code_buttons,
             $smiles_inserter,
             $field->field_definition['field_key']
@@ -660,7 +658,7 @@ abstract class BaseController
     #[NoReturn]
     public function success(object|array $params = [], int $status_code = 200): void
     {
-        header("Content-type: application/json; charset={$this->context->language->settings['charset']}");
+        header("Content-type: application/json; charset={$this->showcase->language->settings['charset']}");
 
         http_response_code($status_code);
 
@@ -681,29 +679,29 @@ abstract class BaseController
      */
     protected function handleTemplateViewPreferencePost(): void
     {
-        if ($this->context->mybb->request_method !== 'post') {
+        if ($this->showcase->mybb->request_method !== 'post') {
             return;
         }
 
-        if ($this->context->mybb->get_input('myshowcase_action') !== 'template_view') {
+        if ($this->showcase->mybb->get_input('myshowcase_action') !== 'template_view') {
             return;
         }
 
         $this->verifyPassword();
 
-        verify_post_check($this->context->mybb->get_input('my_post_key'));
+        verify_post_check($this->showcase->mybb->get_input('my_post_key'));
 
-        $mode = $this->context->mybb->get_input('template_view_mode');
+        $mode = $this->showcase->mybb->get_input('template_view_mode');
 
         if ($mode !== TemplateSelection::MODE_GLOBAL && $mode !== TemplateSelection::MODE_CONFIGURED) {
-            $this->error($this->context->language->myshowcase_error_invalid_request, 400);
+            $this->error($this->showcase->language->myshowcase_error_invalid_request, 400);
         }
 
-        $this->context->render_manager->templateSelection()->setVisitorMode($mode);
+        $this->showcase->render_manager->templateSelection()->setVisitorMode($mode);
 
         redirect(
-            $this->context->render_manager->templateSelection()->buildReturnUrlFromRequest(),
-            $this->context->language->myshowcase_template_view_redirect
+            $this->showcase->render_manager->templateSelection()->buildReturnUrlFromRequest(),
+            $this->showcase->language->myshowcase_template_view_redirect
         );
     }
 
@@ -712,7 +710,7 @@ abstract class BaseController
         if ($this->request_post_hash === null) {
             $string_util = new StringUtil();
 
-            $posted_post_hash = $this->context->mybb->get_input('post_hash');
+            $posted_post_hash = $this->showcase->mybb->get_input('post_hash');
 
             $this->request_post_hash = $string_util->isValidPublicId($posted_post_hash)
                 ? $posted_post_hash
@@ -731,15 +729,15 @@ abstract class BaseController
             $caller = debug_backtrace()[0] ?? [];
 
             error_log('MyShowcase: an error page was asked for without a message, from ' . ($caller['file'] ?? '?') . ':' . ($caller['line'] ?? '?'));
-            $error = $this->context->language->myshowcase_error_unexpected;
+            $error = $this->showcase->language->myshowcase_error_unexpected;
         }
 
         if ($this->is_api_request) {
-            header("Content-type: application/json; charset={$this->context->language->settings['charset']}");
+            header("Content-type: application/json; charset={$this->showcase->language->settings['charset']}");
 
             http_response_code($status_code);
 
-            echo json_encode(['error' => empty($error) ? $this->context->language->unknown_error : $error]);
+            echo json_encode(['error' => empty($error) ? $this->showcase->language->unknown_error : $error]);
         } else {
             error($error, status_code: $status_code);
         }
@@ -754,7 +752,7 @@ abstract class BaseController
     protected function absoluteRequestUrl(): string
     {
         $request_uri = (string)($_SERVER['REQUEST_URI'] ?? '/');
-        $origin = \MyShowcase\Routing\Routing::originOf(\MyShowcase\Routing\Routing::normalizeUrl((string)($this->context->mybb->settings['bburl'] ?? '')));
+        $origin = \MyShowcase\Routing\Routing::originOf(\MyShowcase\Routing\Routing::normalizeUrl((string)($this->showcase->mybb->settings['bburl'] ?? '')));
 
         return preg_match('#^https?://[^/]+$#i', $origin) === 1 ? $origin . $request_uri : $request_uri;
     }
@@ -763,7 +761,7 @@ abstract class BaseController
     public function errorNoPermission(int $status_code = 401): void
     {
         if ($this->is_api_request) {
-            $this->error($this->context->language->error_nopermission_guest_1, $status_code);
+            $this->error($this->showcase->language->error_nopermission_guest_1, $status_code);
         } else {
             error_no_permission();
         }

@@ -4,13 +4,18 @@ declare(strict_types=1);
 
 namespace MyShowcase\Service;
 
+use DB_MySQLi;
+use DB_PgSQL;
+use DB_SQLite;
 use MyShowcase\Collection\Collection;
 use MyShowcase\Entity\PermissionEntity;
+use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Entity\UserEntity;
 use MyShowcase\Enum\FormTypes;
 use MyShowcase\Repository\PermissionsRepository;
 use MyShowcase\Security\PermissionsFactory;
-use MyShowcase\ShowcaseContext;
+use MysqlPdoDbDriver;
+use PostgresPdoDbDriver;
 
 use const MyShowcase\Plugin\Core\TABLES_DATA;
 
@@ -18,8 +23,12 @@ class UsersManager
 {
     private Collection $users;
 
+    private ?PermissionsRepository $globalPermissionsRepository = null;
+
     public function __construct(
-        public readonly ShowcaseContext $context,
+        private readonly DB_SQLite|DB_PgSQL|PostgresPdoDbDriver|MysqlPdoDbDriver|DB_MySQLi $database,
+        private readonly ShowcaseEntity $showcase,
+        private readonly PermissionsRepository $permissions_repository,
     ) {
         $this->users = new Collection();
     }
@@ -62,13 +71,7 @@ class UsersManager
      */
     public function userPermissionsGet(UserEntity $user): void
     {
-        static $permissions_cache = [];
-
-        if (isset($permissions_cache[$user->uid])) {
-            return;
-        }
-
-        $permissions_cache[$user->uid] = [];
+        $permissions_cache = [];
 
         // we apply the more restrictive permissions by default
         foreach (PermissionsFactory::$permission_options_map as $permission_name => $permission_definition) {
@@ -96,7 +99,7 @@ class UsersManager
         }
 
         // if disabled, we keep restrictive defaults
-        if (empty($this->context->showcase->is_enabled)) {
+        if (empty($this->showcase->is_enabled)) {
             $user->setPermissions($permissions_cache[$user->uid]);
 
             return;
@@ -124,14 +127,12 @@ class UsersManager
 
         $unlimited_permissions = [];
 
-        static $global_permissions_repository = null;
-
-        if ($global_permissions_repository === null) {
-            $global_permissions_repository = new PermissionsRepository($this->context->database);
+        if ($this->globalPermissionsRepository === null) {
+            $this->globalPermissionsRepository = new PermissionsRepository($this->database);
         }
 
         foreach (
-            $global_permissions_repository->queryPermissions(
+            $this->globalPermissionsRepository->queryPermissions(
                 ["group_id IN ('{$user_groups_ids}')"],
                 array_keys(TABLES_DATA['myshowcase_permissions'])
             ) as $permission_id => $permission_data
@@ -154,7 +155,7 @@ class UsersManager
         }
 
         foreach (
-            $this->context->permissions_repository->queryPermissions(
+            $this->permissions_repository->queryPermissions(
                 ["group_id IN ('{$user_groups_ids}')"],
                 array_keys(TABLES_DATA['myshowcase_permissions'])
             ) as $permission_id => $permission_data

@@ -200,10 +200,10 @@ function admin_user_groups_delete_commit(): bool
         $showcase = (new BuildShowcase())->getShowcase($showcase_id);
 
         foreach (
-            $showcase->context->permissions_repository->queryPermission(["group_id='{$groupID}'"]
+            $showcase->permissions_repository->queryPermission(["group_id='{$groupID}'"]
             ) as $permissionID => $permissionData
         ) {
-            $showcase->context->permissions_repository->deletePermission($permissionID);
+            $showcase->permissions_repository->deletePermission($permissionID);
         }
     }
 

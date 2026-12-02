@@ -16,3 +16,8 @@ run's folder is left. The failure must be the injected one, or the check is void
     python3 tests/harness/cleanup_test.py --engine sqlite|mysql|pgsql --mybb <MyBB 1.9 source tree> --scratch <directory>
 
 Before the repair it failed on each engine: the board folder on all three, and the database too on MySQL and PostgreSQL.
+
+Composer-free regression (no board required):
+
+    php tests/composer_free_guard.php
+    php tests/composer_free_guard.php --scan-local

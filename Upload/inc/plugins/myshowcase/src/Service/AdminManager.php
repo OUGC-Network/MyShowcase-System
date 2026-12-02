@@ -13,7 +13,6 @@ use FormContainer;
 use JetBrains\PhpStorm\NoReturn;
 use MyBB;
 use MyLanguage;
-use MyShowcase\Container;
 use MyShowcase\Entity\ShowcaseEntity;
 use MyShowcase\Enum\CacheDataTypes;
 use MyShowcase\Enum\FormTypes;
@@ -30,8 +29,6 @@ use MyShowcase\Util\UrlUtil;
 use MysqlPdoDbDriver;
 use PopupMenu;
 use PostgresPdoDbDriver;
-use Symfony\Component\DependencyInjection\ContainerBuilder;
-
 use MyShowcase\Service\JsonSync\JsonLock;
 use MyShowcase\Service\JsonSync\JsonSync;
 use MyShowcase\Service\JsonSync\JsonUi;
@@ -168,13 +165,13 @@ EOL;
     {
         $showcase = (new BuildShowcase())->getShowcase($this->showcase_id);
 
-        if (empty($showcase->context->showcase)) {
+        if (empty($showcase->showcase)) {
             flash_message($this->language->myshowcase_admin_error_invalid_showcase, 'error');
 
             admin_redirect($this->tabs['myshowcase_admin_summary']['link']);
         }
 
-        $permission_data = $showcase->context->permissions_repository->queryPermission(["group_id='{$this->group_id}'"],
+        $permission_data = $showcase->permissions_repository->queryPermission(["group_id='{$this->group_id}'"],
             'permission_id');
 
         if (isset($this->mybb->input['no']) || !$permission_data) {
@@ -188,7 +185,7 @@ EOL;
         hooksRun('admin_forum_management_clear_permission', $this);
 
         if ($this->mybb->request_method === 'post') {
-            $showcase->context->permissions_repository->deletePermission($permission_data['permission_id']);
+            $showcase->permissions_repository->deletePermission($permission_data['permission_id']);
 
             hooksRun('admin_summary_clear_permissions_post');
 
@@ -220,7 +217,7 @@ EOL;
     {
         $showcase = (new BuildShowcase())->getShowcase($this->showcase_id);
 
-        if (empty($showcase->context->showcase)) {
+        if (empty($showcase->showcase)) {
             flash_message($this->language->myshowcase_admin_error_invalid_showcase, 'error');
 
             admin_redirect($this->tabs['myshowcase_admin_summary']['link']);
@@ -228,7 +225,7 @@ EOL;
 
         hooksRun('admin_forum_management_permissions', $this);
 
-        $group_permission_data = $showcase->context->permissions_repository->queryPermission(
+        $group_permission_data = $showcase->permissions_repository->queryPermission(
             ["group_id='{$this->group_id}'"],
             array_keys(TABLES_DATA['myshowcase_permissions']),
         );
@@ -238,7 +235,7 @@ EOL;
         if (empty($group_permission_data)) {
             $has_custom_permissions = false;
 
-            $group_permission_data = $showcase->context->permissions_repository->queryPermission(
+            $group_permission_data = $showcase->permissions_repository->queryPermission(
                 ["group_id='{$this->group_id}'"],
                 array_keys(TABLES_DATA['myshowcase_permissions']),
             );
@@ -283,17 +280,17 @@ EOL;
             hooksRun('admin_forum_management_permissions_commit', $this);
 
             if ($has_custom_permissions) {
-                $showcase->context->permissions_repository->updatePermission(
+                $showcase->permissions_repository->updatePermission(
                     $insert_data,
                     (int)$group_permission_data['permission_id']
                 );
             } else {
-                $showcase->context->permissions_repository->insertPermission($insert_data);
+                $showcase->permissions_repository->insertPermission($insert_data);
             }
 
             $this->cache_manager->update(CacheDataTypes::Permissions);
 
-            log_admin_action($this->showcase_id, $showcase->context->showcase->name);
+            log_admin_action($this->showcase_id, $showcase->showcase->name);
 
             flash_message(
                 $this->language->myshowcase_admin_summary_permissions_form_custom_permissions_success,
@@ -417,7 +414,7 @@ EOL;
         if (!$is_create_page) {
             $showcase = (new BuildShowcase())->getShowcase($this->showcase_id);
 
-            if (empty($showcase->context->showcase)) {
+            if (empty($showcase->showcase)) {
                 flash_message($this->language->myshowcase_admin_error_invalid_showcase, 'error');
 
                 admin_redirect($this->tabs['myshowcase_admin_summary']['link']);
@@ -435,7 +432,7 @@ EOL;
                 admin_redirect($this->tabs['myshowcase_admin_summary']['link']);
             }
 
-            $showcase->context->moderators_repository->deleteModerator(
+            $showcase->moderators_repository->deleteModerator(
                 $this->mybb->get_input('moderator_id', MyBB::INPUT_INT)
             );
 
@@ -474,7 +471,7 @@ EOL;
                 case 'subscriptions':
                     if (!$is_create_page && $this->mybb->get_input('type') === 'general' &&
                         isset($this->mybb->input['json_file']) &&
-                        $this->mybb->get_input('json_file') !== $showcase->context->showcase->json_file) {
+                        $this->mybb->get_input('json_file') !== $showcase->showcase->json_file) {
                         flash_message(JsonUi::text('other_changes_not_saved'), 'error');
 
                         admin_redirect(
@@ -521,8 +518,8 @@ EOL;
 
                     if (isset($showcase_data['collection_id']) &&
                         showcaseDataTableExists($this->showcase_id) &&
-                        (!empty($showcase->context->showcase->collection_id))) {
-                        $collection_change_ignored = (int)$showcase_data['collection_id'] !== (int)$showcase->context->showcase->collection_id;
+                        (!empty($showcase->showcase->collection_id))) {
+                        $collection_change_ignored = (int)$showcase_data['collection_id'] !== (int)$showcase->showcase->collection_id;
 
                         unset($showcase_data['collection_id']);
                     }
@@ -664,7 +661,7 @@ EOL;
                                 ModeratorPermissions::CanManageComments => $permissions[ModeratorPermissions::CanManageComments] ?? 0,
                             ];
 
-                            $showcase->context->moderators_repository->updateModerator($moderator_data, $moderatorID);
+                            $showcase->moderators_repository->updateModerator($moderator_data, $moderatorID);
                         }
                     } elseif ($this->mybb->get_input('create') === 'group') {
                         $this->group_id = $this->mybb->get_input('usergroup', MyBB::INPUT_INT);
@@ -694,7 +691,7 @@ EOL;
                             ModeratorPermissions::CanManageComments => 1,
                         ];
 
-                        $showcase->context->moderators_repository->insertModerator($moderator_data);
+                        $showcase->moderators_repository->insertModerator($moderator_data);
                     } elseif ($this->mybb->get_input('create') === 'user') {
                         $userData = get_user_by_username($this->mybb->get_input('username'));
 
@@ -717,7 +714,7 @@ EOL;
                             ModeratorPermissions::CanManageComments => 1,
                         ];
 
-                        $showcase->context->moderators_repository->insertModerator($moderator_data);
+                        $showcase->moderators_repository->insertModerator($moderator_data);
                     }
 
                     $this->cache_manager->update(CacheDataTypes::Moderators);
@@ -779,7 +776,7 @@ EOL;
         $this->page->output_tab_control($categories);
 
         $this->mybb->input = array_merge(
-            isset($showcase->context->showcase) ? (array)$showcase->context->showcase : [],
+            isset($showcase->showcase) ? (array)$showcase->showcase : [],
             $this->mybb->input
         );
 
@@ -822,7 +819,7 @@ EOL;
 
             $managedColumns = $is_create_page ? [] : JsonLock::default()->managedColumns(
                 'showcase',
-                (array)$showcase->context->showcase
+                (array)$showcase->showcase
             );
 
             foreach ($categories_objects[$category_key]['single'] as $field_name => $field_definition) {
@@ -834,7 +831,7 @@ EOL;
                     $field_definition,
                     $category_key,
                     'myshowcase_admin_summary_create_update',
-                    showcase_config: $showcase->context->showcase ?? ['showcase_id' => 0]
+                    showcase_config: $showcase->showcase ?? ['showcase_id' => 0]
                 );
 
                 $isManaged = in_array($field_name, $managedColumns, true);
@@ -871,7 +868,7 @@ EOL;
                 $form_container->output_row(
                     JsonUi::text('json_file'),
                     JsonUi::text('json_file_description'),
-                    JsonUi::fileSelect($form, 'json_file', 'showcase', (string)$showcase->context->showcase->json_file)
+                    JsonUi::fileSelect($form, 'json_file', 'showcase', (string)$showcase->showcase->json_file)
                 );
             }
 
@@ -932,7 +929,7 @@ EOL;
         );
 
         foreach (
-            $showcase->context->permissions_repository->queryPermissions(
+            $showcase->permissions_repository->queryPermissions(
                 query_fields: array_keys(TABLES_DATA['myshowcase_permissions'])
             ) as $existing
         ) {
@@ -1041,7 +1038,7 @@ EOL;
         $form_container = new FormContainer(
             $this->language->sprintf(
                 $this->language->myshowcase_admin_summary_edit_moderator_permissions_assigned,
-                $showcase->context->showcase->name
+                $showcase->showcase->name
             )
         );
 
@@ -1069,7 +1066,7 @@ EOL;
         );
 
         foreach (
-            $showcase->context->moderators_repository->queryModerators(
+            $showcase->moderators_repository->queryModerators(
                 query_fields: [
                     'moderator_id',
                     'user_id',
@@ -1363,7 +1360,7 @@ EOL;
 
         $showcase = (new BuildShowcase())->getShowcase($this->showcase_id);
 
-        if ($showcase->context->entries_repository->queryEntries()) {
+        if ($showcase->entries_repository->queryEntries()) {
             flash_message($this->language->myshowcase_admin_error_table_drop, 'error');
 
             admin_redirect($this->url->build());
@@ -1385,7 +1382,7 @@ EOL;
             if (showcaseDataTableExists($this->showcase_id)) {
                 showcaseDataTableDrop($this->showcase_id);
 
-                $showcase->context->showcases_repository->updateShowcase(['is_enabled' => 0]);
+                $showcase->showcases_repository->updateShowcase(['is_enabled' => 0]);
             }
 
             flash_message($this->language->myshowcase_admin_success_table_dropped, 'success');
@@ -1524,12 +1521,12 @@ EOL;
                 $entries_repository = new EntriesRepository(
                     $this->database,
                     $this->mybb,
-                    $showcase->context->showcase
+                    $showcase->showcase
                 );
 
-                $comments_repository = new CommentsRepository($this->database, $showcase->context->showcase);
+                $comments_repository = new CommentsRepository($this->database, $showcase->showcase);
 
-                $attachments_repository = new AttachmentsRepository($this->database, $showcase->context->showcase);
+                $attachments_repository = new AttachmentsRepository($this->database, $showcase->showcase);
 
                 $collection_id = (int)$showcase_data['collection_id'];
 

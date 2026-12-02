@@ -8,7 +8,7 @@ use MyShowcase\Collection\Collection;
 use MyShowcase\Entity\CustomFieldEntity;
 use MyShowcase\Enum\ContentStatuses;
 use MyShowcase\Enum\FieldHtmlTypes;
-use MyShowcase\ShowcaseContext;
+use MyShowcase\Showcase;
 use MyShowcase\Util\ImportLimits;
 use MyShowcase\Util\XmlFile;
 
@@ -46,7 +46,7 @@ class EntriesExporter
     /** The html types whose value is an option of the field, written as the option's value_id. */
     public const OPTION_HTML_TYPES = [FieldHtmlTypes::Select, FieldHtmlTypes::Radio, FieldHtmlTypes::CheckBox];
 
-    public function __construct(private readonly ShowcaseContext $context)
+    public function __construct(private readonly Showcase $showcase)
     {
     }
 
@@ -64,7 +64,7 @@ class EntriesExporter
      */
     public function exportableFields(): Collection
     {
-        return $this->context->entries_manager->fillableFields()->filter(
+        return $this->showcase->entries_manager->fillableFields()->filter(
             static fn(CustomFieldEntity $field): bool => $field->canView()
         );
     }
@@ -78,11 +78,11 @@ class EntriesExporter
     {
         $keys = [];
 
-        if ($this->context->showcase->entries_enable_subject) {
+        if ($this->showcase->showcase->entries_enable_subject) {
             $keys[] = 'subject';
         }
 
-        if ($this->context->showcase->entries_enable_message) {
+        if ($this->showcase->showcase->entries_enable_message) {
             $keys[] = 'message';
         }
 
@@ -100,7 +100,7 @@ class EntriesExporter
      */
     public function sortChoices(): array
     {
-        $language = $this->context->language;
+        $language = $this->showcase->language;
 
         $choices = [
             'dateline' => $language->myshowcase_import_export_sort_dateline,
@@ -108,7 +108,7 @@ class EntriesExporter
             'views' => $language->myshowcase_import_export_sort_views,
         ];
 
-        if ($this->context->showcase->entries_enable_subject) {
+        if ($this->showcase->showcase->entries_enable_subject) {
             $choices['subject'] = $language->myshowcase_import_export_sort_subject;
         }
 
@@ -120,7 +120,7 @@ class EntriesExporter
                 continue;
             }
 
-            $choices[$field->field_key] = $this->context->entries_manager->fieldLabel($field);
+            $choices[$field->field_key] = $this->showcase->entries_manager->fieldLabel($field);
         }
 
         return $choices;
@@ -166,9 +166,9 @@ class EntriesExporter
             'order_dir' => $order_dir,
             'fields' => $fields,
             'options' => [
-                'include_awaiting_approval' => $this->context->entries_manager->canViewStatus(ContentStatuses::AwaitingApproval) &&
+                'include_awaiting_approval' => $this->showcase->entries_manager->canViewStatus(ContentStatuses::AwaitingApproval) &&
                 !empty($input['include_awaiting_approval']) ? 1 : 0,
-                'include_soft_deleted' => $this->context->entries_manager->canViewStatus(ContentStatuses::SoftDeleted) &&
+                'include_soft_deleted' => $this->showcase->entries_manager->canViewStatus(ContentStatuses::SoftDeleted) &&
                 !empty($input['include_soft_deleted']) ? 1 : 0,
             ],
             'removed_characters' => 0,
@@ -343,7 +343,7 @@ class EntriesExporter
         // What the listing would show this user, narrowed to the statuses asked for.
         $where_clauses = ["entry_data.status IN ('" . implode("','", array_map('intval', $statuses)) . "')"];
 
-        if ($visibility_clause = $this->context->entries_manager->visibilityWhereClause()) {
+        if ($visibility_clause = $this->showcase->entries_manager->visibilityWhereClause()) {
             $where_clauses[] = $visibility_clause;
         }
 
@@ -368,7 +368,7 @@ class EntriesExporter
         $rows = [];
 
         foreach (
-            $this->context->entries_repository->queryEntries(
+            $this->showcase->entries_repository->queryEntries(
                 $where_clauses,
                 implode(', ', array_unique($columns)),
                 [
@@ -432,7 +432,7 @@ class EntriesExporter
         $attachments = [];
 
         foreach (
-            $this->context->attachments_repository->queryAttachments(
+            $this->showcase->attachments_repository->queryAttachments(
                 [
                     'entry_id IN (' . implode(',', array_map('intval', $entry_ids)) . ')',
                     'field_id IN (' . implode(',', array_map('intval', $field_ids)) . ')',
@@ -444,7 +444,7 @@ class EntriesExporter
             $attachments[(int)$attachment['entry_id']][(int)$attachment['field_id']][] = $attachment;
         }
 
-        $access = new AttachmentAccess($this->context);
+        $access = new AttachmentAccess($this->showcase);
 
         $types = $access->attachmentTypes();
 
@@ -593,7 +593,7 @@ class EntriesExporter
      */
     private function header(array $rules, array $fields, int $entry_count): array
     {
-        $showcase = $this->context->showcase;
+        $showcase = $this->showcase->showcase;
 
         $collection = collectionGet(["collection_id='" . (int)$showcase->collection_id . "'"], ['name'])[$showcase->collection_id] ?? [];
 
