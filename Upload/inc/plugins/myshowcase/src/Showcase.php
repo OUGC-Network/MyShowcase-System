@@ -141,9 +141,16 @@ class Showcase
     {
         $this->context->users_manager = new UsersManager($this->context);
         $this->context->users_manager->addUser($this->context->mybb->user);
-        $this->context->current_user = $this->context->users_manager->getUserByID(
+        $currentUser = $this->context->users_manager->getUserByID(
             (int)$this->context->mybb->user['uid']
         );
+
+        if ($currentUser === false) {
+            throw new RuntimeException('The current MyBB session user could not be resolved.');
+        }
+
+        $this->context->current_user = $currentUser;
+        $this->current_user = $currentUser;
     }
 
     private function configureParserOptions(): void
