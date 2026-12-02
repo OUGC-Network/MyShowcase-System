@@ -41,8 +41,6 @@ use MyShowcase\ValueObjects\EntryCustomField;
 use Twig\Error\LoaderError;
 use Twig\Error\RuntimeError;
 use Twig\Error\SyntaxError;
-use Symfony\Component\Form\FormFactoryInterface;
-use Symfony\Component\Form\Forms;
 
 use function MyShowcase\Plugin\Functions\hooksRun;
 use function MyShowcase\Plugin\Functions\loadLanguage;
@@ -62,7 +60,6 @@ abstract class BaseController
     public const GUEST_ATTEMPT_LIMIT = 5;
 
     protected readonly EntriesRepository $entries_repository;
-    protected readonly FormFactoryInterface $form_factory;
 
     protected int $entry_id = 0;
     protected int $comment_id = 0;
@@ -85,7 +82,6 @@ abstract class BaseController
             loadLanguage($languageSection, false, true);
         }
 
-        $this->form_factory = Forms::createFormFactory();
     }
 
     /**
