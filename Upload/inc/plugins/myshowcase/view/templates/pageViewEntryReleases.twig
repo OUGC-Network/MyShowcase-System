@@ -1,0 +1,25 @@
+<section class="entry-releases" id="entry-releases">
+    <h4 class="entry-releases__heading">{{ lang.myshowcase_view_entry_versions_heading }}</h4>
+    {% for release in release_versions %}
+        <article class="entry-releases__row">
+            <header class="entry-releases__meta">
+                <strong class="entry-releases__version">{{ release.version }}</strong>
+                {% if release.published_at %}
+                    <span class="entry-releases__date">{{ release.published_at }}</span>
+                {% endif %}
+            </header>
+            {% if release.changelog %}
+                <p class="entry-releases__changelog">{{ release.changelog }}</p>
+            {% endif %}
+            {% if release.files is not empty %}
+                <ul class="entry-releases__files">
+                    {% for file in release.files %}
+                        <li>
+                            <a href="{{ file.url }}">{{ file.label }}</a>
+                        </li>
+                    {% endfor %}
+                </ul>
+            {% endif %}
+        </article>
+    {% endfor %}
+</section>

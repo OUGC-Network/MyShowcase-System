@@ -175,6 +175,9 @@ $l = array_merge($l, [
     'myshowcase_view_status_visible' => 'Visible',
     'myshowcase_view_status_deleted' => 'Deleted',
 
+    'myshowcase_view_entry_versions_heading' => 'Versions',
+    'myshowcase_view_entry_download_latest' => 'Download latest version',
+
     'myshowcase_view_entry_button_subscribe' => 'Subscribe',
     'myshowcase_view_entry_button_unsubscribe' => 'Unsubscribe',
     'myshowcase_view_entry_button_create_comment' => 'Post Comment',

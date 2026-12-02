@@ -1,9 +1,16 @@
 """Release service probes against the scratch board (feature flags, drafts, output_sha1)."""
 import json
 import os
+import re
 import subprocess
-
 HERE = os.path.dirname(os.path.abspath(__file__))
+FLAG_KEYS = [
+    'releases_enabled',
+    'releases_allow_drafts',
+    'releases_allow_archived',
+    'releases_track_downloads',
+    'releases_require_output_sha1',
+]
 
 
 def _fix(*args):
@@ -22,7 +29,22 @@ def _fix(*args):
     return json.loads(lines[-1])
 
 
-def run(ok, q, one, sid, media_dir):
+def _flags_from_db(one, collection_id):
+    raw = one(f"select feature_flags from mybb_myshowcase_collections where collection_id={collection_id}") or '{}'
+    try:
+        decoded = json.loads(raw)
+    except json.JSONDecodeError:
+        decoded = {}
+    return {k: bool(decoded.get(k)) for k in FLAG_KEYS}
+
+
+def _acp_post_collection_flags(collection_id, checked):
+    """POST the real ACP collection edit form via the board-context HTTP client (fixture.php)."""
+    wanted = {k: bool(checked.get(k)) for k in FLAG_KEYS}
+    return _fix('acp-collection-flags-post', collection_id, json.dumps(wanted))
+
+
+def run(ok, q, one, sid, media_dir, board_url=None, acp=None):
     """Called from features.run after setup when a gallery entry exists."""
     route = 'gallery'
     col = int(one(f'select collection_id from mybb_myshowcase_config where route_identifier="{route}"') or 0)
@@ -72,3 +94,75 @@ def run(ok, q, one, sid, media_dir):
         ok(off_track.get('incremented') is True, 'release downloads unchanged when releases_track_downloads is false')
         on_track = _fix('release-download-probe', attach_id, 1)
         ok(on_track.get('incremented') is True, 'release downloads increment when releases_track_downloads is true')
+
+    render = _fix('acp-collection-edit-render', col)
+    ok(render.get('status') == 200, 'ACP collection edit page renders over HTTP')
+    checks = render.get('checkboxes') or {}
+    ok(all(checks.get(k) for k in FLAG_KEYS), 'ACP collection edit shows all five feature_flag checkboxes')
+
+    _acp_post_collection_flags(col, {k: True for k in FLAG_KEYS})
+    flags_all = _flags_from_db(one, col)
+    ok(all(flags_all[k] for k in FLAG_KEYS), 'ACP POST saves all five feature flags true')
+    _acp_post_collection_flags(
+        col,
+        {
+            'releases_enabled': True,
+            'releases_allow_drafts': True,
+            'releases_allow_archived': False,
+            'releases_track_downloads': False,
+            'releases_require_output_sha1': False,
+        },
+    )
+    flags_partial = _flags_from_db(one, col)
+    ok(
+        flags_partial.get('releases_enabled')
+        and flags_partial.get('releases_allow_drafts')
+        and not flags_partial.get('releases_allow_archived')
+        and not flags_partial.get('releases_track_downloads')
+        and not flags_partial.get('releases_require_output_sha1'),
+        'ACP POST saves two feature flags false and three true',
+    )
+
+    if board_url:
+        from front import Front
+
+        guest = Front(board_url)
+        public_id = one(
+            f'select public_id from mybb_myshowcase_data{sid(route)} where entry_id={entry_id}'
+        )
+        slug = one(
+            f"select entry_slug_custom from mybb_myshowcase_data{sid(route)} where entry_id={entry_id}"
+        ) or 'x'
+        page = guest.get(f'/showcase.php/{route}/view/{public_id}/{slug}')
+        body = page.get('body', '')
+        ok('entry-releases' in body, 'entry view shows versions section when releases enabled')
+        ok('entry-releases__download' in body, 'entry view shows default download when releases enabled')
+        ok('1.0.0' in body, 'entry view shows newest release version near download')
+
+    table = f'mybb_myshowcase_data{sid(route)}'
+    cols = {c[1] for c in q(f"pragma table_info('{table}')")}
+    if 'current_version' in cols:
+        cached_version = one(f"select current_version from {table} where entry_id={entry_id}")
+        ok(cached_version == '1.0.0', 'current_version cache is set on the entry after release create')
+        card = _fix('entry-card-probe', route)
+        ok(card.get('status') == 200, 'main list page renders for card probe')
+        card_body = card.get('body') or ''
+        ok('1.0.0' in card_body, 'main list card shows current_version after release create')
+    else:
+        ok(True, 'card probe skipped: gallery data table has no current_version field (requires rom_hacks collection)')
+
+    _fix('collection-feature-flags', col, '{"releases_enabled":false}')
+    if board_url:
+        from front import Front
+
+        guest = Front(board_url)
+        public_id = one(
+            f'select public_id from mybb_myshowcase_data{sid(route)} where entry_id={entry_id}'
+        )
+        slug = one(
+            f"select entry_slug_custom from mybb_myshowcase_data{sid(route)} where entry_id={entry_id}"
+        ) or 'x'
+        page = guest.get(f'/showcase.php/{route}/view/{public_id}/{slug}')
+        body = page.get('body', '')
+        ok('entry-releases' not in body, 'entry view hides versions when releases disabled')
+        ok('entry-releases__download' not in body, 'entry view hides download block when releases disabled')

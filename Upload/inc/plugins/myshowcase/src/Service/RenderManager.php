@@ -34,6 +34,7 @@ use MyShowcase\Repository\AttachmentsRepository;
 use MyShowcase\Repository\EntriesRepository;
 use MyShowcase\Enum\Routes;
 use MyShowcase\Showcase;
+use MyShowcase\Util\FeatureFlags;
 use MyShowcase\Util\SelectableLists;
 use Twig\Environment;
 use Twig\Error\LoaderError;
@@ -42,6 +43,8 @@ use Twig\Error\SyntaxError;
 
 use function MyBB\app;
 use function MyBB\View\template;
+use function MyShowcase\Plugin\Functions\collectionGet;
+use function MyShowcase\Plugin\Functions\fieldDataGet;
 use function MyShowcase\Plugin\Functions\hooksRun;
 use function MyShowcase\Plugin\Functions\postParser;
 
@@ -298,6 +301,8 @@ class RenderManager
             'ignored_message' => '',
             'style_visibility' => '',
             'entry_attachments' => '',
+            'release_versions' => [],
+            'release_download' => null,
             'commentAttachments' => '',
             'class' => '',
             'show_report_button' => false,
@@ -453,6 +458,12 @@ class RenderManager
                         fn(AttachmentEntity $attachment) => empty($attachment->field_id)
                     ),
                     post_type: $post_type,
+                );
+            }
+
+            if (!$this->is_preview && $entry->entry_id) {
+                [$templatesContext['release_versions'], $templatesContext['release_download']] = $this->buildReleasesView(
+                    $entry
                 );
             }
         } elseif (!$this->is_preview) {
@@ -1069,6 +1080,111 @@ class RenderManager
         $this->is_preview = $is_preview;
 
         return $this->buildPost($entry);
+    }
+
+    /**
+     * @return array{0: list<array<string, mixed>>, 1: ?array<string, string>}
+     */
+    private function buildReleasesView(EntryEntity $entry): array
+    {
+        $collectionId = (int)($this->showcase->showcase->collection_id ?? 0);
+
+        if ($collectionId < 1) {
+            return [[], null];
+        }
+
+        $collectionRow = collectionGet(["collection_id='{$collectionId}'"], ['feature_flags'], ['limit' => 1]);
+
+        if ($collectionRow === []) {
+            return [[], null];
+        }
+
+        $flags = FeatureFlags::forCollection($collectionRow);
+
+        if (!$flags->releasesEnabled()) {
+            return [[], null];
+        }
+
+        $showcaseId = (int)$this->showcase->showcase->showcase_id;
+        $entryId = (int)$entry->entry_id;
+        $releases = $this->showcase->releases_repository->listForEntry(
+            $showcaseId,
+            $entryId,
+            $flags->releasesAllowArchived(),
+            false
+        );
+
+        if ($releases === []) {
+            return [[], null];
+        }
+
+        $versions = [];
+
+        foreach ($releases as $release) {
+            $publishedAt = $release['published_at'] ?? null;
+            $publishedLabel = '';
+
+            if ($publishedAt instanceof \DateTimeInterface) {
+                $publishedLabel = my_date($this->showcase->mybb->settings['dateformat'], $publishedAt->getTimestamp());
+            } elseif (is_numeric($publishedAt)) {
+                $publishedLabel = my_date($this->showcase->mybb->settings['dateformat'], (int)$publishedAt);
+            }
+
+            $files = [];
+
+            foreach ($this->showcase->releases_repository->getFilesForRelease((int)$release['release_id']) as $fileRow) {
+                $label = (string)($fileRow['file_name'] ?? $fileRow['attachment_name'] ?? '');
+
+                $targetFieldId = (int)($fileRow['target_field_id'] ?? 0);
+                $targetValueId = (string)($fileRow['target_value_id'] ?? '');
+
+                if ($targetFieldId > 0 && $targetValueId !== '') {
+                    $option = fieldDataGet(
+                        ["field_id='{$targetFieldId}'", "value_id='{$this->showcase->database->escape_string($targetValueId)}'"],
+                        ['value'],
+                        ['limit' => 1]
+                    );
+
+                    if ($option !== [] && ($option['value'] ?? '') !== '') {
+                        $label = (string)$option['value'];
+                    }
+                }
+
+                $attachmentName = (string)($fileRow['attachment_name'] ?? $fileRow['file_name'] ?? 'file');
+
+                $files[] = [
+                    'label' => $label,
+                    'url' => $this->showcase->routing->url(
+                        Routes::AttachmentDownload,
+                        [
+                            'attachment_public_id' => (string)$fileRow['public_id'],
+                            'attachment_name' => $attachmentName,
+                        ],
+                    ),
+                ];
+            }
+
+            $versions[] = [
+                'version' => (string)($release['version'] ?? ''),
+                'published_at' => $publishedLabel,
+                'changelog' => (string)($release['changelog'] ?? ''),
+                'files' => $files,
+            ];
+        }
+
+        $download = null;
+        $newest = $releases[0];
+        $newestFiles = $versions[0]['files'] ?? [];
+
+        if ($newestFiles !== []) {
+            $download = [
+                'url' => $newestFiles[0]['url'],
+                'label' => $newestFiles[0]['label'],
+                'version' => (string)($newest['version'] ?? ''),
+            ];
+        }
+
+        return [$versions, $download];
     }
 
     /**

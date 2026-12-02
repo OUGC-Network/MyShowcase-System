@@ -43,6 +43,59 @@ $cacheManager = new CacheManager($db, $cache);
 $out = static fn(mixed $value) => print(json_encode($value, JSON_UNESCAPED_SLASHES) . "\n");
 $command = $argv[1] ?? '';
 
+$boardHttp = static function (string $method, string $path, ?string $cookieJar = null, ?array $post = null): array {
+    $base = rtrim(getenv('MYSHOWCASE_BOARD_URL') ?: '', '/');
+
+    if ($base === '') {
+        return ['error' => 'MYSHOWCASE_BOARD_URL is not set', 'status' => 0, 'body' => ''];
+    }
+
+    $url = str_starts_with($path, 'http') ? $path : $base . $path;
+    $ch = curl_init($url);
+    curl_setopt($ch, CURLOPT_RETURNTRANSFER, true);
+    curl_setopt($ch, CURLOPT_FOLLOWLOCATION, true);
+    curl_setopt($ch, CURLOPT_HEADER, false);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+    curl_setopt($ch, CURLOPT_CONNECTTIMEOUT, 5);
+    curl_setopt($ch, CURLOPT_TIMEOUT, 30);
+
+    if ($cookieJar !== null) {
+        curl_setopt($ch, CURLOPT_COOKIEJAR, $cookieJar);
+        curl_setopt($ch, CURLOPT_COOKIEFILE, $cookieJar);
+    }
+
+    if (strtoupper($method) === 'POST' && $post !== null) {
+        curl_setopt($ch, CURLOPT_POST, true);
+        curl_setopt($ch, CURLOPT_POSTFIELDS, http_build_query($post));
+    }
+
+    $body = (string)curl_exec($ch);
+    $status = (int)curl_getinfo($ch, CURLINFO_RESPONSE_CODE);
+    curl_close($ch);
+
+    return ['status' => $status, 'body' => $body];
+};
+
+$acpLogin = static function () use ($boardHttp): ?string {
+    $user = getenv('MYSHOWCASE_ACP_USER') ?: 'admin';
+    $password = getenv('MYSHOWCASE_ACP_PASSWORD') ?: '';
+
+    if ($password === '') {
+        return null;
+    }
+
+    $jar = tempnam(sys_get_temp_dir(), 'msc-acp-');
+    $boardHttp('POST', '/admin/index.php', $jar, [
+        'username' => $user,
+        'password' => $password,
+        'do' => 'login',
+    ]);
+    $boardHttp('GET', '/admin/index.php?module=home-dashboard', $jar);
+
+    return is_file($jar) ? $jar : null;
+};
+
 $showcaseId = static function (string $route) use ($db): int {
     return (int)$db->fetch_field($db->simple_select('myshowcase_config', 'showcase_id', "route_identifier='{$db->escape_string($route)}'"), 'showcase_id');
 };
@@ -424,6 +477,154 @@ switch ($command) {
             'release_before' => $releaseBefore,
             'release_after' => $releaseAfter,
             'incremented' => $releaseAfter === $releaseBefore + ($track ? 1 : 0),
+        ]);
+        break;
+    case 'collection-flags-form-save':
+        $collectionId = (int)$argv[2];
+        $post = json_decode((string)($argv[3] ?? '{}'), true);
+        $post = is_array($post) ? $post : [];
+        $row = $db->fetch_array($db->simple_select(
+            'myshowcase_collections',
+            'feature_flags',
+            "collection_id='{$collectionId}'"
+        ));
+        $encoded = \MyShowcase\Util\FeatureFlags::mergeFormPost(
+            $post,
+            $row['feature_flags'] ?? null
+        );
+        $db->update_query(
+            'myshowcase_collections',
+            ['feature_flags' => $db->escape_string($encoded)],
+            "collection_id='{$collectionId}'"
+        );
+        $rebuild();
+        $out([
+            'feature_flags' => \MyShowcase\Util\FeatureFlags::forCollection(['feature_flags' => $encoded])->all(),
+            'raw' => $encoded,
+        ]);
+        break;
+    case 'acp-collection-edit-render':
+        $collectionId = (int)$argv[2];
+        $jar = $acpLogin();
+
+        if ($jar === null) {
+            $out(['error' => 'acp login unavailable']);
+            break;
+        }
+
+        $page = $boardHttp('GET', '/admin/index.php?module=myshowcase-fields&action=edit&collection_id=' . $collectionId, $jar);
+        @unlink($jar);
+        $body = $page['body'];
+        $flags = [
+            'releases_enabled',
+            'releases_allow_drafts',
+            'releases_allow_archived',
+            'releases_track_downloads',
+            'releases_require_output_sha1',
+        ];
+        $present = [];
+
+        foreach ($flags as $flag) {
+            $present[$flag] = str_contains($body, 'feature_flag_' . $flag);
+        }
+
+        $out([
+            'status' => $page['status'],
+            'html_length' => strlen($body),
+            'checkboxes' => $present,
+            'has_feature_flags_section' => str_contains($body, 'feature_flags'),
+        ]);
+        break;
+    case 'acp-collection-flags-post':
+        $collectionId = (int)$argv[2];
+        $wanted = json_decode((string)($argv[3] ?? '{}'), true);
+        $wanted = is_array($wanted) ? $wanted : [];
+        $jar = $acpLogin();
+
+        if ($jar === null) {
+            $out(['error' => 'acp login unavailable']);
+            break;
+        }
+
+        $page = $boardHttp(
+            'GET',
+            '/admin/index.php?module=myshowcase-fields&action=edit&collection_id=' . $collectionId,
+            $jar
+        );
+        $body = $page['body'];
+
+        if (!preg_match('/name="my_post_key" value="([0-9a-f]{32})"/', $body, $postKeyMatch)
+            && !preg_match('/my_post_key\s*=\s*"([0-9a-f]{32})"/', $body, $postKeyMatch)) {
+            @unlink($jar);
+            $out(['error' => 'post key missing on collection edit page']);
+            break;
+        }
+
+        $post = ['my_post_key' => $postKeyMatch[1]];
+
+        if (preg_match('/name="name"[^>]*value="([^"]*)"/', $body, $nameMatch)) {
+            $post['name'] = html_entity_decode($nameMatch[1], ENT_QUOTES | ENT_HTML5);
+        } else {
+            $nameRow = $db->fetch_array($db->simple_select(
+                'myshowcase_collections',
+                'name',
+                "collection_id='{$collectionId}'"
+            ));
+            $post['name'] = (string)($nameRow['name'] ?? '');
+        }
+
+        $jsonRow = $db->fetch_array($db->simple_select(
+            'myshowcase_collections',
+            'json_file',
+            "collection_id='{$collectionId}'"
+        ));
+        $post['json_file'] = (string)($jsonRow['json_file'] ?? '');
+
+        if (preg_match('/<select[^>]*name="json_file"[\s\S]*?<option[^>]*selected[^>]*value="([^"]*)"/', $body, $jsonMatch)) {
+            $post['json_file'] = html_entity_decode($jsonMatch[1], ENT_QUOTES | ENT_HTML5);
+        } elseif (preg_match('/name="json_file"[^>]*value="([^"]*)"/', $body, $jsonMatch)) {
+            $post['json_file'] = html_entity_decode($jsonMatch[1], ENT_QUOTES | ENT_HTML5);
+        }
+
+        $flagKeys = [
+            'releases_enabled',
+            'releases_allow_drafts',
+            'releases_allow_archived',
+            'releases_track_downloads',
+            'releases_require_output_sha1',
+        ];
+
+        foreach ($flagKeys as $key) {
+            if (!empty($wanted[$key])) {
+                $post['feature_flag_' . $key] = '1';
+            }
+        }
+
+        $response = $boardHttp(
+            'POST',
+            '/admin/index.php?module=myshowcase-fields&action=edit&collection_id=' . $collectionId,
+            $jar,
+            $post
+        );
+        @unlink($jar);
+        $row = $db->fetch_array($db->simple_select(
+            'myshowcase_collections',
+            'feature_flags',
+            "collection_id='{$collectionId}'"
+        ));
+        $encoded = (string)($row['feature_flags'] ?? '');
+        $out([
+            'post_status' => $response['status'],
+            'feature_flags' => \MyShowcase\Util\FeatureFlags::forCollection(['feature_flags' => $encoded])->all(),
+        ]);
+        break;
+    case 'entry-card-probe':
+        $route = preg_replace('/[^a-z0-9_\-]/', '', (string)($argv[2] ?? ''));
+        $page = $boardHttp('GET', '/showcase.php/' . $route . '/');
+        $out([
+            'status' => $page['status'],
+            'html_length' => strlen($body = $page['body']),
+            'body' => $body,
         ]);
         break;
     default:
