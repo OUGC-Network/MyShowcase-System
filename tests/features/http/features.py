@@ -26,6 +26,7 @@ def configure(ctx, scratch):
     """The board builder installs the plugin for the ACP; the forum side also needs the files outside inc/plugins."""
     global CTX, SCRATCH, BOARD, MEDIA
     CTX, SCRATCH, BOARD = ctx, scratch, ctx.board
+    os.environ['MYSHOWCASE_BOARD_ROOT'] = BOARD
     MEDIA = os.path.join(scratch, 'media')
     upload = os.path.join(HERE, '..', '..', '..', 'Upload')
     for rel in ('showcase.php', 'inc/tasks/myshowcase.php', 'jscripts', 'images'):
@@ -948,3 +949,8 @@ def run(acp):
         ok(False, f'TP template-package HTTP checks aborted: {type(exc).__name__}: {exc}')
     deletion(e2)
     logs()
+    try:
+        import releases
+        releases.run(ok, q, one, sid, MEDIA)
+    except Exception as exc:
+        ok(False, f'releases HTTP probes aborted: {type(exc).__name__}: {exc}')

@@ -273,6 +273,159 @@ switch ($command) {
         $rebuild();
         $out(['custom_language_prefix' => $argv[3]]);
         break;
+    case 'collection-feature-flags':
+        $collectionId = (int)$argv[2];
+        $json = (string)$argv[3];
+        $db->update_query(
+            'myshowcase_collections',
+            ['feature_flags' => $db->escape_string($json)],
+            "collection_id='{$collectionId}'"
+        );
+        $rebuild();
+        $out(['collection_id' => $collectionId, 'feature_flags' => $json]);
+        break;
+    case 'release-create-probe':
+        // argv: route entry_id version is_draft output_sha1 require_flag creates_expect success|reject
+        $route = (string)$argv[2];
+        $entryId = (int)$argv[3];
+        $version = (string)$argv[4];
+        $isDraft = (int)$argv[5];
+        $outputSha1 = (string)$argv[6];
+        $expect = (string)($argv[7] ?? 'success');
+        $scId = $showcaseId($route);
+        $entryRow = $db->fetch_array($db->simple_select(
+            'myshowcase_data' . $scId,
+            'entry_id, user_id, public_id, post_hash',
+            "entry_id='{$entryId}'"
+        ));
+        if (empty($entryRow['entry_id'])) {
+            $out(['error' => 'missing entry', 'expect' => $expect]);
+            break;
+        }
+        $owner = $db->fetch_array($db->simple_select('users', 'uid, username, usergroup, additionalgroups, displaygroup', "uid='" . (int)$entryRow['user_id'] . "'"));
+        $mybb->user = $owner ?: ['uid' => (int)$entryRow['user_id'], 'username' => 'owner', 'usergroup' => 2, 'additionalgroups' => '', 'displaygroup' => 2];
+        $showcase = (new BuildShowcase())->getShowcase($scId);
+        $fileFieldId = 0;
+        $targetFieldId = 0;
+        $targetValueId = '';
+        foreach ($showcase->collection_fields as $fieldId => $def) {
+            if (($def['html_type'] ?? '') === 'file' && $fileFieldId === 0) {
+                $fileFieldId = (int)$fieldId;
+            }
+            if (in_array($def['html_type'] ?? '', ['select', 'checkbox', 'radio'], true) && $targetFieldId === 0) {
+                $targetFieldId = (int)$fieldId;
+                $opt = $db->fetch_array($db->simple_select(
+                    'myshowcase_field_data',
+                    'value_id',
+                    "field_id='{$targetFieldId}'",
+                    ['limit' => 1]
+                ));
+                $targetValueId = (string)($opt['value_id'] ?? '');
+            }
+        }
+        if ($fileFieldId === 0 || $targetFieldId === 0 || $targetValueId === '') {
+            $out(['expect' => $expect, 'matched' => $expect !== 'success', 'result' => ['ok' => false, 'message' => 'missing file or target field for probe']]);
+            break;
+        }
+        $mediaPath = (string)($argv[8] ?? '');
+        $probeName = 'release-probe-' . preg_replace('/[^a-zA-Z0-9._-]+/', '-', $version) . '.jpg';
+        if ($mediaPath === '' || !is_file($mediaPath)) {
+            $tmp = tempnam(sys_get_temp_dir(), 'msp');
+            file_put_contents($tmp, 'release-probe-bytes');
+            $upload = ['name' => $probeName, 'type' => 'image/jpeg', 'tmp_name' => $tmp, 'error' => 0, 'size' => filesize($tmp)];
+        } else {
+            $tmp = $mediaPath;
+            $upload = [
+                'name' => $probeName,
+                'type' => 'image/jpeg',
+                'tmp_name' => $mediaPath,
+                'error' => 0,
+                'size' => filesize($mediaPath),
+                'local_file' => true,
+            ];
+        }
+        $result = ['ok' => false, 'message' => ''];
+        try {
+            $releaseId = $showcase->releases_manager->createForEntry($entryId, [
+                'version' => $version,
+                'is_draft' => $isDraft,
+            ], [[
+                'upload' => $upload,
+                'field_id' => $fileFieldId,
+                'target_field_id' => $targetFieldId,
+                'target_value_id' => $targetValueId,
+                'output_sha1' => $outputSha1,
+                'output_size' => (int)filesize($tmp),
+                'output_file_name' => 'probe.out',
+            ]]);
+            $result = ['ok' => true, 'release_id' => $releaseId];
+        } catch (Throwable $exception) {
+            $frames = [];
+            foreach ($exception->getTrace() as $index => $frame) {
+                if ($index >= 3) {
+                    break;
+                }
+                $frames[] = ($frame['file'] ?? '') . ':' . ($frame['line'] ?? 0);
+            }
+            $result = [
+                'ok' => false,
+                'message' => $exception->getMessage(),
+                'class' => $exception::class,
+                'file' => $exception->getFile(),
+                'line' => $exception->getLine(),
+                'trace_frames' => $frames,
+            ];
+        } finally {
+            if ($mediaPath === '' && isset($tmp)) {
+                @unlink($tmp);
+            }
+        }
+        $matched = ($expect === 'success') === $result['ok'];
+        $out(['expect' => $expect, 'matched' => $matched, 'result' => $result]);
+        break;
+    case 'release-download-probe':
+        // argv: attachment_id track_downloads(0|1)
+        $attachmentId = (int)$argv[2];
+        $track = (int)$argv[3];
+        $row = $db->fetch_array($db->simple_select(
+            'myshowcase_attachments',
+            'attachment_id, showcase_id, entry_id, release_id, downloads',
+            "attachment_id='{$attachmentId}'"
+        ));
+        if (empty($row['release_id'])) {
+            $out(['error' => 'not a release attachment']);
+            break;
+        }
+        $config = $db->fetch_array($db->simple_select('myshowcase_config', 'collection_id', "showcase_id='" . (int)$row['showcase_id'] . "'"));
+        $flags = $track ? '{"releases_enabled":true,"releases_track_downloads":true}' : '{"releases_enabled":true,"releases_track_downloads":false}';
+        if (!empty($config['collection_id'])) {
+            $db->update_query(
+                'myshowcase_collections',
+                ['feature_flags' => $db->escape_string($flags)],
+                "collection_id='" . (int)$config['collection_id'] . "'"
+            );
+        }
+        $releaseBefore = (int)$db->fetch_field(
+            $db->simple_select('myshowcase_releases', 'downloads', "release_id='" . (int)$row['release_id'] . "'"),
+            'downloads'
+        );
+        $showcase = (new BuildShowcase())->getShowcase((int)$row['showcase_id']);
+        $showcase->releases_manager->incrementReleaseDownloads(
+            (int)$row['release_id'],
+            (int)$row['showcase_id'],
+            (int)$row['entry_id']
+        );
+        $releaseAfter = (int)$db->fetch_field(
+            $db->simple_select('myshowcase_releases', 'downloads', "release_id='" . (int)$row['release_id'] . "'"),
+            'downloads'
+        );
+        $out([
+            'track' => $track,
+            'release_before' => $releaseBefore,
+            'release_after' => $releaseAfter,
+            'incremented' => $releaseAfter === $releaseBefore + ($track ? 1 : 0),
+        ]);
+        break;
     default:
         fwrite(STDERR, "unknown command\n");
         exit(1);

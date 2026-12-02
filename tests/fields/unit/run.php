@@ -67,5 +67,28 @@ $check(MyShowcase\Repository\FieldValuesRepository::valuesOfCache('1,3') === ['1
 $check(MyShowcase\Repository\FieldValuesRepository::valuesOfCache('') === [], 'an empty cache is no value');
 $check(MyShowcase\Repository\FieldValuesRepository::valuesOfCache(MyShowcase\Repository\FieldValuesRepository::cacheOf(['12', '7', '40'])) === ['12', '7', '40'], 'a round trip keeps the order of the list');
 
+// display_order: submission order (1-based) drives card sort when any row is non-zero; else option display_order.
+$sorted = MyShowcase\Repository\FieldValuesRepository::sortFieldDataIdsForDisplay([
+    ['field_data_id' => 10, 'display_order' => 2, 'option_display_order' => 1],
+    ['field_data_id' => 20, 'display_order' => 1, 'option_display_order' => 5],
+]);
+$check($sorted === ['20', '10'], 'non-zero field_values display_order sorts ascending');
+
+$sortedZero = MyShowcase\Repository\FieldValuesRepository::sortFieldDataIdsForDisplay([
+    ['field_data_id' => 30, 'display_order' => 0, 'option_display_order' => 3],
+    ['field_data_id' => 40, 'display_order' => 0, 'option_display_order' => 1],
+]);
+$check($sortedZero === ['40', '30'], 'all-zero display_order falls back to option display_order');
+
+// Submission A,B,C with option display order B,A,C: cache B,A,C; display_order rows keep submission 1,2,3.
+$aligned = MyShowcase\Repository\FieldValuesRepository::alignMultiValueSaveRows([
+    ['value_id' => 'vidA', 'submission_order' => 1, 'option_display_order' => 2, 'field_data_id' => 101],
+    ['value_id' => 'vidB', 'submission_order' => 2, 'option_display_order' => 1, 'field_data_id' => 102],
+    ['value_id' => 'vidC', 'submission_order' => 3, 'option_display_order' => 3, 'field_data_id' => 103],
+]);
+$check($aligned['cache'] === 'vidB,vidA,vidC', 'multi-value cache column stays in option order');
+$check($aligned['value_ids'] === ['vidB', 'vidA', 'vidC'], 'replace value_ids follow option order');
+$check($aligned['display_orders'] === [2, 1, 3], 'display_order values keep 1-based submission order');
+
 echo "{$passes} passed, {$failures} failed\n";
 exit($failures ? 1 : 0);
