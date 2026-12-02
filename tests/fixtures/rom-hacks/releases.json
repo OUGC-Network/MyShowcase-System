@@ -1,0 +1,77 @@
+{
+    "sha1_formula": "sha1(subject + version + target_slug)",
+    "releases": [
+        {
+            "subject": "Pokémon Cinder",
+            "version": "1.2.0",
+            "is_archived": 0,
+            "changelog": "1.2.0: invented post-game route and a small music pass. Fictional changelog only.",
+            "files": [
+                {
+                    "file": "cinder-1.2.0-poke_emerald.bps",
+                    "target_slug": "poke_emerald",
+                    "target_value_id": 16,
+                    "output_sha1": "dbd2a008031f192c8cf070c7ccd8b74c4c822331",
+                    "output_file_name": "cinder-1.2.0-poke_emerald.bps",
+                    "output_size": 36
+                }
+            ]
+        },
+        {
+            "subject": "Pokémon Cinder",
+            "version": "1.0.0",
+            "is_archived": 1,
+            "changelog": "1.0.0: first fictional public patch. Archived in this demo.",
+            "files": [
+                {
+                    "file": "cinder-1.0.0-poke_emerald.ips",
+                    "target_slug": "poke_emerald",
+                    "target_value_id": 16,
+                    "output_sha1": "facd199f92f6ee73b2ab475e98ca93e02d506055",
+                    "output_file_name": "cinder-1.0.0-poke_emerald.ips",
+                    "output_size": 37
+                }
+            ]
+        },
+        {
+            "subject": "Pokémon Hollowlight",
+            "version": "0.9.4b",
+            "is_archived": 0,
+            "changelog": "0.9.4b: fictional beta with one file for each FireRed revision.",
+            "files": [
+                {
+                    "file": "hollowlight-0.9.4b-poke_firered.bps",
+                    "target_slug": "poke_firered",
+                    "target_value_id": 17,
+                    "output_sha1": "ec4cc112a0edaeadeb0dd261a8747a6ac690e8c7",
+                    "output_file_name": "hollowlight-0.9.4b-poke_firered.bps",
+                    "output_size": 35
+                },
+                {
+                    "file": "hollowlight-0.9.4b-poke_firered_rev1.ips",
+                    "target_slug": "poke_firered_rev1",
+                    "target_value_id": 18,
+                    "output_sha1": "dc42b0a0001e0b7e4583a1dd9144f273f43d6d82",
+                    "output_file_name": "hollowlight-0.9.4b-poke_firered_rev1.ips",
+                    "output_size": 41
+                }
+            ]
+        },
+        {
+            "subject": "Pokémon Nexus Redux",
+            "version": "0.2.0",
+            "is_archived": 0,
+            "changelog": "0.2.0: fictional alpha patch for the invented HeartGold demo.",
+            "files": [
+                {
+                    "file": "nexus-redux-0.2.0-poke_heartgold.ups",
+                    "target_slug": "poke_heartgold",
+                    "target_value_id": 29,
+                    "output_sha1": "4f3d3718aea5f19f82b9631bef6fd71142a5cfe8",
+                    "output_file_name": "nexus-redux-0.2.0-poke_heartgold.ups",
+                    "output_size": 37
+                }
+            ]
+        }
+    ]
+}

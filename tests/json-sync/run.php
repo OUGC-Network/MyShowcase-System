@@ -249,7 +249,29 @@ foreach (['collection', 'showcase'] as $kind) {
         check($read['error'] === null && $read['data'] !== null, "committed file decodes: {$relative}");
 
         if ($read['data'] !== null) {
-            $errors = JsonValidator::validate($read['data'], $kind);
+            $payload = $read['data'];
+            if ($relative === 'collections/rom_hacks.json') {
+                $curatedFill = null;
+                foreach ($payload['fields'] ?? [] as $fieldRow) {
+                    if (($fieldRow['field_key'] ?? '') === 'is_curated') {
+                        $curatedFill = $fieldRow['allowed_groups_fill'] ?? null;
+                    }
+                }
+                check($curatedFill === 'all', 'rom_hacks is_curated ships allowed_groups_fill all');
+                check(
+                    JsonValidator::validate($collection([
+                        $field([
+                            'field_key' => 'is_curated',
+                            'html_type' => 'checkbox',
+                            'field_type' => 'text',
+                            'allowed_groups_fill' => 'all',
+                            'options' => [['value_id' => 1, 'value' => 'Staff pick']],
+                        ]),
+                    ])) === [],
+                    'checkbox field with allowed_groups_fill all validates'
+                );
+            }
+            $errors = JsonValidator::validate($payload, $kind);
 
             check($errors === [], "committed file validates: {$relative} " . json_encode($errors));
 

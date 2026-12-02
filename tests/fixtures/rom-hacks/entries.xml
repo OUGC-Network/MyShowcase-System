@@ -1,0 +1,863 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<!-- MyShowcase entries export :: 2026-12-02T13:00:00+00:00 -->
+<array>
+  <element>
+    <key>header</key>
+    <value>
+      <array>
+        <element>
+          <key>format</key>
+          <value>myshowcase-entries</value>
+        </element>
+        <element>
+          <key>format_version</key>
+          <value type="INT">3</value>
+        </element>
+        <element>
+          <key>myshowcase_version</key>
+          <value>3.0.0</value>
+        </element>
+        <element>
+          <key>generated</key>
+          <value>2026-12-02T13:00:00+00:00</value>
+        </element>
+        <element>
+          <key>showcase</key>
+          <value>
+            <array>
+              <element>
+                <key>route_identifier</key>
+                <value>roms</value>
+              </element>
+              <element>
+                <key>name</key>
+                <value>ROM hacks</value>
+              </element>
+            </array>
+          </value>
+        </element>
+        <element>
+          <key>collection</key>
+          <value>
+            <array>
+              <element>
+                <key>name</key>
+                <value>ROM hacks</value>
+              </element>
+            </array>
+          </value>
+        </element>
+        <element>
+          <key>entry_count</key>
+          <value type="INT">3</value>
+        </element>
+      </array>
+    </value>
+  </element>
+  <element>
+    <key>entries</key>
+    <value>
+      <array>
+        <element>
+          <key type="INT">0</key>
+          <value>
+            <array>
+              <element>
+                <key>subject</key>
+                <value>Pokémon Cinder</value>
+              </element>
+              <element>
+                <key>message</key>
+                <value>A fictional regional adventure across invented glass dunes and ember orchards. Players apply a patch to a clean ROM they already own.</value>
+              </element>
+              <element>
+                <key>fields</key>
+                <value>
+                  <array>
+                    <element>
+                      <key>summary</key>
+                      <value>Fictional regional adventure with new maps, music, and a short post-game.</value>
+                    </element>
+                    <element>
+                      <key>base_rom</key>
+                      <value type="INT">16</value>
+                    </element>
+                    <element>
+                      <key>completion_status</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>playtime</key>
+                      <value type="INT">6</value>
+                    </element>
+                    <element>
+                      <key>graphics</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>tags_category</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_altered</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">6</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">7</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_new</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">8</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">7</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_difficulty</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">10</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_gameplay</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">4</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_pokedex</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">14</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">21</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_qol</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">9</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">11</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">13</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_tone</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_engine</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>languages</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">2</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>screenshots</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value>https://placehold.co/80x80.png?text=Cinder</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>recommended_emulators</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">2</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>unsupported_emulators</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">11</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>ai_graphics</key>
+                      <value type="INT">2</value>
+                    </element>
+                    <element>
+                      <key>ai_music</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>ai_story</key>
+                      <value type="INT">2</value>
+                    </element>
+                    <element>
+                      <key>ai_translation</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_events</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>ai_code</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>ai_note</key>
+                      <value>AI-assisted early drafts of regional dex text.</value>
+                    </element>
+                    <element>
+                      <key>team_name</key>
+                      <value>Ashfall Collective</value>
+                    </element>
+                    <element>
+                      <key>credits</key>
+                      <value>Maps and events by the invented Ashfall Collective. Music sketches are demo-only credits.</value>
+                    </element>
+                    <element>
+                      <key>link_discord</key>
+                      <value>https://discord.gg/ashfall-cinder</value>
+                    </element>
+                    <element>
+                      <key>link_website</key>
+                      <value>https://example.org/cinder</value>
+                    </element>
+                    <element>
+                      <key>link_source</key>
+                      <value>https://example.org/cinder/source</value>
+                    </element>
+                    <element>
+                      <key>link_video</key>
+                      <value>https://example.org/cinder/trailer</value>
+                    </element>
+                  </array>
+                </value>
+              </element>
+            </array>
+          </value>
+        </element>
+        <element>
+          <key type="INT">1</key>
+          <value>
+            <array>
+              <element>
+                <key>subject</key>
+                <value>Pokémon Hollowlight</value>
+              </element>
+              <element>
+                <key>message</key>
+                <value>A fictional beta that turns a short campaign into a run-based challenge with invented battle rules. Nothing here is a real release.</value>
+              </element>
+              <element>
+                <key>fields</key>
+                <value>
+                  <array>
+                    <element>
+                      <key>summary</key>
+                      <value>Fictional beta that rebuilds a short campaign as a run-based challenge.</value>
+                    </element>
+                    <element>
+                      <key>base_rom</key>
+                      <value type="INT">18</value>
+                    </element>
+                    <element>
+                      <key>completion_status</key>
+                      <value type="INT">2</value>
+                    </element>
+                    <element>
+                      <key>playtime</key>
+                      <value type="INT">5</value>
+                    </element>
+                    <element>
+                      <key>graphics</key>
+                      <value type="INT">2</value>
+                    </element>
+                    <element>
+                      <key>tags_category</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">2</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_altered</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">4</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">8</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">13</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_new</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">2</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_difficulty</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">3</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">8</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_gameplay</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_pokedex</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">2</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">9</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_qol</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">7</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">15</value>
+                          </element>
+                          <element>
+                            <key type="INT">2</key>
+                            <value type="INT">14</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_tone</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">2</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">4</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_engine</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>languages</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>screenshots</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value>https://placehold.co/80x80.png?text=Hollow</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>recommended_emulators</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>unsupported_emulators</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">9</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">10</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>ai_graphics</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_music</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_story</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_translation</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_events</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>ai_code</key>
+                      <value type="INT">0</value>
+                    </element>
+                    <element>
+                      <key>team_name</key>
+                      <value>Hollowlight Studio</value>
+                    </element>
+                    <element>
+                      <key>is_curated</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                  </array>
+                </value>
+              </element>
+            </array>
+          </value>
+        </element>
+        <element>
+          <key type="INT">2</key>
+          <value>
+            <array>
+              <element>
+                <key>subject</key>
+                <value>Pokémon Nexus Redux</value>
+              </element>
+              <element>
+                <key>message</key>
+                <value>A fictional early alpha that sketches an invented region and a rough story. The project is archived in this demo and is not a real hack.</value>
+              </element>
+              <element>
+                <key>fields</key>
+                <value>
+                  <array>
+                    <element>
+                      <key>summary</key>
+                      <value>Fictional early alpha with a sketched region and invented story beats.</value>
+                    </element>
+                    <element>
+                      <key>base_rom</key>
+                      <value type="INT">29</value>
+                    </element>
+                    <element>
+                      <key>completion_status</key>
+                      <value type="INT">3</value>
+                    </element>
+                    <element>
+                      <key>is_archived</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>playtime</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>graphics</key>
+                      <value type="INT">1</value>
+                    </element>
+                    <element>
+                      <key>tags_category</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">3</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">4</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_altered</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">2</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_new</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">8</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">6</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_difficulty</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">2</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_gameplay</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_pokedex</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">15</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">8</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_qol</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_tone</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">5</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>tags_engine</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">2</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>languages</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">1</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">3</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>screenshots</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value>https://placehold.co/80x80.png?text=Nexus</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>recommended_emulators</key>
+                      <value>
+                        <array>
+                          <element>
+                            <key type="INT">0</key>
+                            <value type="INT">7</value>
+                          </element>
+                          <element>
+                            <key type="INT">1</key>
+                            <value type="INT">8</value>
+                          </element>
+                        </array>
+                      </value>
+                    </element>
+                    <element>
+                      <key>ai_graphics</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>ai_music</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>ai_story</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>ai_translation</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>ai_events</key>
+                      <value type="INT">4</value>
+                    </element>
+                    <element>
+                      <key>ai_code</key>
+                      <value type="INT">3</value>
+                    </element>
+                    <element>
+                      <key>ai_note</key>
+                      <value>Nearly all art, music, and dialogue generated with AI. Code is largely hand-written.</value>
+                    </element>
+                    <element>
+                      <key>team_name</key>
+                      <value>Nexus Forge</value>
+                    </element>
+                  </array>
+                </value>
+              </element>
+            </array>
+          </value>
+        </element>
+      </array>
+    </value>
+  </element>
+</array>
+<!-- End of MyShowcase export. -->
