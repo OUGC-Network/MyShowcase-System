@@ -119,6 +119,15 @@ $l = array_merge([
     'myshowcase_admin_field_sets_edit' => 'Edit Collection',
     'myshowcase_admin_field_sets_edit_description' => 'Edit a collection for showcases.',
 
+    'myshowcase_admin_feature_flags_section' => 'Feature flags',
+    'myshowcase_admin_feature_flags_section_description' => 'Optional release and download behaviour for showcases that use this collection.',
+
+    'myshowcase_admin_feature_flag_releases_enabled' => 'Releases enabled',
+    'myshowcase_admin_feature_flag_releases_allow_drafts' => 'Allow draft releases',
+    'myshowcase_admin_feature_flag_releases_allow_archived' => 'Allow archived releases',
+    'myshowcase_admin_feature_flag_releases_track_downloads' => 'Track download counts',
+    'myshowcase_admin_feature_flag_releases_require_output_sha1' => 'Require output SHA-1 on release files',
+
     'myshowcase_admin_fields' => 'Fields',
     'myshowcase_admin_fields_description' => 'View and manage fields for showcases.',
 

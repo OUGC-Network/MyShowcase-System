@@ -23,6 +23,7 @@ use MyShowcase\Service\JsonSync\JsonLock;
 use MyShowcase\Service\JsonSync\JsonStatus;
 use MyShowcase\Service\JsonSync\JsonSync;
 use MyShowcase\Service\JsonSync\JsonUi;
+use MyShowcase\Util\FeatureFlags;
 use MyShowcase\Util\UrlUtil;
 
 use function MyShowcase\Admin\buildDbFieldDefinition;
@@ -497,7 +498,11 @@ if (in_array($pageAction, ['newField', 'edit_field'])) {
 
     hooksRun('admin_collection_new_edit_start');
 
-    $collectionData = collectionGet(["collection_id='{$collection_id}'"], ['name', 'json_file', 'json_version'], ['limit' => 1]);
+    $collectionData = collectionGet(
+        ["collection_id='{$collection_id}'"],
+        ['name', 'json_file', 'json_version', 'feature_flags'],
+        ['limit' => 1]
+    );
 
     if (!$newPage && empty($collectionData)) {
         flash_message($lang->myshowcase_admin_error_invalid_showcase, 'error');
@@ -557,9 +562,21 @@ if (in_array($pageAction, ['newField', 'edit_field'])) {
             );
         }
 
+        $existingFeatureFlags = !$newPage ? ($collectionData['feature_flags'] ?? null) : null;
+
         $collectionData = [
             'name' => $db->escape_string($mybb->get_input('name')),
         ];
+
+        if (!$newPage) {
+            $flagPost = [];
+
+            foreach (array_keys(FeatureFlags::defaultsForForm()) as $flagKey) {
+                $flagPost['feature_flag_' . $flagKey] = $mybb->get_input('feature_flag_' . $flagKey);
+            }
+
+            $collectionData['feature_flags'] = FeatureFlags::mergeFormPost($flagPost, $existingFeatureFlags);
+        }
 
         if ($errorMessages) {
             $page->output_inline_error($errorMessages);
@@ -611,6 +628,28 @@ if (in_array($pageAction, ['newField', 'edit_field'])) {
             JsonUi::text('json_file_description'),
             JsonUi::fileSelect($form, 'json_file', 'collection', (string)$collectionData['json_file']),
             'json_file'
+        );
+
+        $flagState = FeatureFlags::forCollection($collectionData)->all();
+        $flagFields = '';
+
+        foreach (FeatureFlags::defaultsForForm() as $flagKey => $default) {
+            $flagFields .= $form->generate_check_box(
+                'feature_flag_' . $flagKey,
+                '1',
+                $lang->{'myshowcase_admin_feature_flag_' . $flagKey} ?? $flagKey,
+                [
+                    'id' => 'feature_flag_' . $flagKey,
+                    'checked' => !empty($flagState[$flagKey]),
+                ]
+            ) . '<br />';
+        }
+
+        $formContainer->output_row(
+            $lang->myshowcase_admin_feature_flags_section,
+            $lang->myshowcase_admin_feature_flags_section_description,
+            $flagFields,
+            'feature_flags'
         );
     }
 
