@@ -34,3 +34,27 @@ On attachment download (non-owner, non-thumbnail), `myshowcase_attachments.downl
 `release_id > 0` and `releases_track_downloads` is true, `myshowcase_releases.downloads` and the entry
 `downloads_total` read-only field are updated via `ReleasesManager::incrementReleaseDownloads`. When the flag is
 false, only the attachment counter changes.
+
+## JSON importer — `metadata` and `feature_flags`
+
+Collection JSON (`type: "collection"`) may include `feature_flags`: exactly five boolean keys
+(`releases_enabled`, `releases_allow_drafts`, `releases_allow_archived`, `releases_track_downloads`,
+`releases_require_output_sha1`). Unknown keys inside `feature_flags` are rejected. Missing keys default to `false`
+on apply; export includes all five keys.
+
+Select, radio, and checkbox field options may include `metadata`: a free-form JSON object (for example base-ROM
+checksum fields or emulator platform lists). Unknown keys inside `metadata` are allowed. The sync stores
+`metadata` as JSON-encoded text in `myshowcase_field_data.metadata` and exports it as an object again.
+
+## Render: Versions tab and default download
+
+When `FeatureFlags::releasesEnabled()` is true for the showcase’s collection, the entry view
+(`pageViewEntry.twig`) includes a **Versions** block (`pageViewEntryReleases.twig`) built by
+`RenderManager::buildReleasesView`. Releases are loaded newest first via `ReleasesRepository::listForEntry` with
+`includeDrafts = false` and `includeArchived` from `releases_allow_archived`. Each row lists version, published
+date, escaped changelog text, and per-file download links from `getFilesForRelease` (attachment download routes).
+When there are no visible releases, or when `releases_enabled` is false, neither the Versions block nor the
+**Download latest version** strip is shown.
+
+The default download strip (approach **a**) links to the newest release’s first file and shows the version label;
+`current_version` on cards continues to use the generic field renderer when `display_in_main_page` is set.
