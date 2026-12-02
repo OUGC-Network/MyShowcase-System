@@ -370,5 +370,9 @@ $RECYCLE.BIN/
 
 # End of https://www.toptal.com/developers/gitignore/api/macos,windows,intellij+all,phpstorm+all,visualstudiocode,intellij+iml,intellij
 
+# Python
+__pycache__/
+*.pyc
+
 # Stored entry exports
 Upload/uploads/myshowcase/exports/*.xml
