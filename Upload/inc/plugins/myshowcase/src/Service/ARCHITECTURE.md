@@ -58,3 +58,16 @@ When there are no visible releases, or when `releases_enabled` is false, neither
 
 The default download strip (approach **a**) links to the newest release’s first file and shows the version label;
 `current_version` on cards continues to use the generic field renderer when `display_in_main_page` is set.
+
+## `select2_users` multi-value storage (D4)
+
+`MultipleChoiceUtil::isMultiple()` treats `select2_users` like `select`: multi-value only when `allow_multiple_values = 1`.
+
+| Mode | Write path | Read path |
+|------|------------|-----------|
+| Single (`allow_multiple_values = 0`) | User id in the entry scalar column; no `myshowcase_field_values` rows | Scalar column; `SelectUsersField::valuesBuild()` resolves the id to a username |
+| Multi (`allow_multiple_values = 1`) | One `myshowcase_field_values` row per user id (`value_id` = `users.uid`); scalar column empty | `EntriesRepository::withMultipleValues()` LEFT JOINs `field_data` (no row for user ids); sort uses `value_id` and `display_order` |
+
+Option-based multi fields (`select`, `checkbox`) store **field_data** option ids. User-based multi fields store **user ids**
+and tolerate a missing `field_data` join on read. Validation for multi `select2_users` is in
+`EntriesManager::validateSelect2UsersMultiple()` (existence check via `get_user()`, no duplicate ids).

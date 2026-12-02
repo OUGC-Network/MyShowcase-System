@@ -19,7 +19,7 @@ only, and patch a clean ROM locally (in-browser patching is explicitly out of sc
 
 | Artifact | Role |
 |---|---|
-| `Upload/inc/plugins/myshowcase/imports/JSON/collections/rom_hacks.json` | Collection **ROM hacks**: 40 fields, 214 options; release `feature_flags` with `releases_require_output_sha1 = false` until No-Intro DAT |
+| `Upload/inc/plugins/myshowcase/imports/JSON/collections/rom_hacks.json` | Collection **ROM hacks**: 41 fields, 214 options; release `feature_flags` with `releases_require_output_sha1 = false` until No-Intro DAT |
 | `Upload/inc/plugins/myshowcase/imports/JSON/showcases/rom_hacks.json` | Showcase config; `main_sort_default_field = "dateline"`; demo route **`roms`** (set at showcase create; router allows only `[a-z0-9]+`, not `rom_hacks`) |
 | `tests/rom-hacks/build_collection_json.py` | Regenerates the collection JSON and `tests/fixtures/rom-hacks/ids.json` |
 | `tests/fixtures/rom-hacks/entries.xml` | Format 3 entry import: three fictional hacks (Cinder, Hollowlight, Nexus Redux) |
@@ -81,6 +81,7 @@ operation (the entry form, the releases pipeline, or import-only metadata).
 | `ai_code` | AI code | select | Same 0–4 scale | author |
 | `ai_note` | AI note | textarea | Free-text AI disclosure | author |
 | `team_name` | Team name | text | Display author when it differs from the username | author |
+| `contributors` | Contributors | select2_users (multi) | MyBB users linked as contributors | author (multi-user field, task 4) |
 | `credits` | Credits | textarea | Credits and thanks (MyCode allowed) | author |
 | `link_discord` | Discord | url | Discord invite URL (`input_pattern` on discord hosts) | author |
 | `link_website` | Website | url | Project website | author |
@@ -170,7 +171,7 @@ One-line log for this showcase (task ROM-hacks / releases scope):
 | D1 | Releases unified with attachments: `myshowcase_releases`, seven attachment columns, collection `feature_flags`. |
 | D2 | Option `metadata` on `myshowcase_field_data` shipped with JSON import/export. |
 | D3 | `display_order` on `myshowcase_field_values` for author tag order on cards. |
-| D4 | `select2_users` multi-value support when `allow_multiple_values = 1`. |
+| D4 | `select2_users` multi-value support when `allow_multiple_values = 1` (implemented task 4). |
 | D5 | Demo seeder and driver under `tests/fixtures/rom-hacks/` and `tests/rom-hacks/`. |
 | D6 | Main list default sort field `dateline`. |
 | D7 | ROM header sniffing out of scope; extension and attachtypes guard uploads. |
