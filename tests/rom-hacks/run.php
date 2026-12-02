@@ -171,12 +171,24 @@ $flagsJ = json_decode($flags, true) ?: [];
 $ok($flagsJ['releases_require_output_sha1'] === false && $flagsJ['releases_enabled'] === true, 'collection feature_flags match shipped defaults');
 
 $shipped = json_decode((string)file_get_contents($upload . '/inc/plugins/myshowcase/imports/JSON/collections/rom_hacks.json'), true);
+$ok(count($shipped['fields'] ?? []) === 41, 'rom_hacks collection has 41 fields');
+$shippedContributors = null;
 $shippedCuratedFill = null;
 foreach ($shipped['fields'] ?? [] as $fieldRow) {
+    if (($fieldRow['field_key'] ?? '') === 'contributors') {
+        $shippedContributors = $fieldRow;
+    }
     if (($fieldRow['field_key'] ?? '') === 'is_curated') {
         $shippedCuratedFill = $fieldRow['allowed_groups_fill'] ?? null;
     }
 }
+$ok(
+    is_array($shippedContributors)
+    && ($shippedContributors['html_type'] ?? '') === 'select2_users'
+    && (int)($shippedContributors['allow_multiple_values'] ?? 0) === 1
+    && (int)($shippedContributors['display_order'] ?? 0) === 29,
+    'shipped contributors field is multi select2_users at display_order 29'
+);
 $ok($shippedCuratedFill === 'all', 'shipped JSON documents is_curated allowed_groups_fill all');
 $ok((string)$cdb->querySingle("select allowed_groups_fill from mybb_myshowcase_fields where field_key='is_curated'") === '3,4', 'board is_curated fill groups 3,4 after test policy step');
 
@@ -192,6 +204,8 @@ $ok(
     str_contains($cinderView, 'field--screenshots') && str_contains($cinderView, 'route=attachment/'),
     'Cinder entry view renders screenshots field attachment'
 );
+$ok(str_contains($cinderView, 'field--contributors'), 'Cinder entry view includes contributors field block');
+$ok(!str_contains($cinderView, 'field--contributors') || !preg_match('/field--contributors[\s\S]{0,400}undefined/i', $cinderView), 'Cinder contributors field renders without JS artifacts');
 
 $nexusView = $httpGet(entryViewPath($board, $route, 'Pokémon Nexus Redux'));
 $ok((str_contains($cinderView, 'A little') || str_contains($cinderView, 'Some')) && str_contains($cinderView, 'AI-assisted early drafts'), 'Cinder entry AI disclosure');

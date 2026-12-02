@@ -269,33 +269,35 @@ def build_fields():
         field(order + 1, "team_name", "Team name", "text", "varchar",
               maximum_length=120, enable_search=1,
               description="Shown as the author when it differs from your username."),
-        field(order + 2, "credits", "Credits", "textarea", "text",
+        field(order + 2, "contributors", "Contributors", "select2_users", "text",
+              maximum_length=250, allow_multiple_values=1, display_in_main_page=0),
+        field(order + 3, "credits", "Credits", "textarea", "text",
               maximum_length=20000, display_in_main_page=0,
               parser_enable=1, parser_allow_mycode=1, parser_allow_image_code=0),
-        field(order + 3, "link_discord", "Discord", "url", "varchar",
+        field(order + 4, "link_discord", "Discord", "url", "varchar",
               maximum_length=255, display_in_main_page=0,
               input_pattern=r"https://(discord\.gg|discord\.com)/.+"),
-        field(order + 4, "link_website", "Website", "url", "varchar",
+        field(order + 5, "link_website", "Website", "url", "varchar",
               maximum_length=255, display_in_main_page=0),
-        field(order + 5, "link_source", "Source", "url", "varchar",
+        field(order + 6, "link_source", "Source", "url", "varchar",
               maximum_length=255, display_in_main_page=0),
-        field(order + 6, "link_documentation", "Documentation", "url", "varchar",
+        field(order + 7, "link_documentation", "Documentation", "url", "varchar",
               maximum_length=255, display_in_main_page=0),
-        field(order + 7, "link_thread", "Thread", "url", "varchar",
+        field(order + 8, "link_thread", "Thread", "url", "varchar",
               maximum_length=255, display_in_main_page=0),
-        field(order + 8, "link_video", "Video", "url", "varchar",
+        field(order + 9, "link_video", "Video", "url", "varchar",
               maximum_length=255, display_in_main_page=0),
-        field(order + 9, "is_curated", "Staff pick", "checkbox", "text",
+        field(order + 10, "is_curated", "Staff pick", "checkbox", "text",
               display_in_main_page=1,
               options=[option(1, "Staff pick", 1)]),
-        field(order + 10, "current_version", "Current version", "text", "varchar",
+        field(order + 11, "current_version", "Current version", "text", "varchar",
               maximum_length=40, read_only=1,
               display_in_create_update_page=0, display_in_main_page=1),
-        field(order + 11, "latest_release_at", "Latest release", "datetime-local", "datetime",
+        field(order + 12, "latest_release_at", "Latest release", "datetime-local", "datetime",
               read_only=1, display_in_create_update_page=0),
-        field(order + 12, "downloads_total", "Downloads", "number", "int",
+        field(order + 13, "downloads_total", "Downloads", "number", "int",
               maximum_length=10, read_only=1, display_in_create_update_page=0),
-        field(order + 13, "trending_score", "Trending score", "number", "int",
+        field(order + 14, "trending_score", "Trending score", "number", "int",
               maximum_length=10, read_only=1,
               display_in_create_update_page=0, display_in_view_page=0, display_in_main_page=0),
     ])
@@ -336,8 +338,8 @@ def main():
     document = build_document()
     fields = document['fields']
     option_count = sum(len(entry.get('options', [])) for entry in fields)
-    if len(fields) != 40:
-        raise SystemExit(f'expected 40 fields, got {len(fields)}')
+    if len(fields) != 41:
+        raise SystemExit(f'expected 41 fields, got {len(fields)}')
     dump(COLLECTION_OUT, document)
     dump(IDS_OUT, build_ids())
     print(f'fields {len(fields)}')
