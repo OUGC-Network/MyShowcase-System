@@ -13,6 +13,10 @@ declare(strict_types=1);
 
 namespace MyShowcase\Service\JsonSync;
 
+use MyShowcase\Util\FeatureFlags;
+
+use function MyShowcase\Plugin\Functions\collectionUpdate;
+
 use MyShowcase\Enum\CacheDataTypes;
 use MyShowcase\Service\CacheManager;
 use MyShowcase\Service\CollectionService;
@@ -231,6 +235,7 @@ final class JsonApplier
         match ($step['type']) {
             'collection_create' => $this->collectionCreate($data['name']),
             'collection_update' => $this->collectionUpdate($data['name']),
+            'collection_feature_flags' => $this->collectionFeatureFlags($data['feature_flags']),
             'field_rename' => $this->fieldRename($data['from'], $data['to']),
             'field_add', 'field_update' => $this->fieldSave($data['entry']),
             'field_unlink' => $this->fieldUnlink($data['field_key']),
@@ -278,6 +283,18 @@ final class JsonApplier
         $this->checked($this->collections->validate($name, $this->collectionId()));
 
         $this->collections->save(['name' => $name], $this->collectionId(), true);
+    }
+
+    private function collectionFeatureFlags(mixed $featureFlags): void
+    {
+        if (!is_array($featureFlags)) {
+            return;
+        }
+
+        collectionUpdate(
+            ['feature_flags' => FeatureFlags::encodeImport($featureFlags)],
+            $this->collectionId()
+        );
     }
 
     private function fieldRow(string $fieldKey): ?array
@@ -370,6 +387,16 @@ final class JsonApplier
             );
 
             $data = array_intersect_key($option, array_flip(array_keys(JsonSchema::optionColumns())));
+
+            if (array_key_exists('metadata', $data) && is_array($data['metadata'])) {
+                $encoded = json_encode($data['metadata'], JSON_THROW_ON_ERROR);
+
+                if (strlen($encoded) > 65535) {
+                    throw new \RuntimeException('Option metadata exceeds the maximum length.');
+                }
+
+                $data['metadata'] = $encoded;
+            }
 
             $data['value_id'] = (string)$option['value_id'];
 

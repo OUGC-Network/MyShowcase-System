@@ -301,17 +301,17 @@ foreach ($committed as $relative => $_) {
     $keys = array_column($decoded['fields'] ?? [], 'field_key');
     check(count($keys) === count(array_unique($keys)), "shipped collection has unique field keys: {$relative}");
 
-    foreach ($decoded['fields'] ?? [] as $field) {
-        $name = ($field['field_key'] ?? '?') . ' in ' . $relative;
+    foreach ($decoded['fields'] ?? [] as $fieldEntry) {
+        $name = ($fieldEntry['field_key'] ?? '?') . ' in ' . $relative;
 
-        check(isset($field['html_type'], $field['field_type'], $field['label']) && $field['label'] !== '', "field has a type, a key and a label: {$name}");
+        check(isset($fieldEntry['html_type'], $fieldEntry['field_type'], $fieldEntry['label']) && $fieldEntry['label'] !== '', "field has a type, a key and a label: {$name}");
 
-        if (!empty($field['regular_expression'])) {
-            check(@preg_match($field['regular_expression'], '') !== false, "regular expression compiles: {$name}");
+        if (!empty($fieldEntry['regular_expression'])) {
+            check(@preg_match($fieldEntry['regular_expression'], '') !== false, "regular expression compiles: {$name}");
         }
 
-        if (($field['html_type'] ?? '') === 'select' || ($field['html_type'] ?? '') === 'radio' || ($field['html_type'] ?? '') === 'checkbox') {
-            check(count($field['options'] ?? []) > 0, "select, radio and checkbox fields have options: {$name}");
+        if (($fieldEntry['html_type'] ?? '') === 'select' || ($fieldEntry['html_type'] ?? '') === 'radio' || ($fieldEntry['html_type'] ?? '') === 'checkbox') {
+            check(count($fieldEntry['options'] ?? []) > 0, "select, radio and checkbox fields have options: {$name}");
         }
     }
 }
@@ -354,8 +354,8 @@ $blogFields = array_column($blog['fields'] ?? [], null, 'field_key');
 check(array_keys($blogFields) === ['category', 'summary', 'tags', 'cover_image', 'reading_time', 'series', 'series_part', 'meta_description', 'source_url'], 'blog: the five original fields and the four added ones');
 $blogOpen = true;
 
-foreach ($blogFields as $key => $field) {
-    $blogOpen = $blogOpen && ($field['allowed_groups_fill'] ?? '') === 'all' && ($field['allowed_groups_view'] ?? '') === 'all';
+foreach ($blogFields as $key => $blogFieldRow) {
+    $blogOpen = $blogOpen && ($blogFieldRow['allowed_groups_fill'] ?? '') === 'all' && ($blogFieldRow['allowed_groups_view'] ?? '') === 'all';
 }
 
 check($blogOpen, 'blog: every field is allowed for all groups to fill and view');
@@ -494,6 +494,46 @@ check(\MyShowcase\Plugin\ErrorSentence\errorSentence($sentenceCtx, $sentenceGlob
 check(\MyShowcase\Plugin\ErrorSentence\errorSentence(null, $sentenceGlobal, 'myshowcase_error_unexpected', 'english') === 'global sentence', 'without a context, the global language gives the sentence');
 check(\MyShowcase\Plugin\ErrorSentence\errorSentence($sentenceEmpty, null, 'myshowcase_error_unexpected', 'english') === 'english', 'a blank key falls back to the English text');
 check(\MyShowcase\Plugin\ErrorSentence\errorSentence(null, 'not an object', 'myshowcase_error_unexpected', 'english') === 'english' && \MyShowcase\Plugin\ErrorSentence\errorSentence($sentenceNone, null, 'missing_key', 'english') === 'english', 'no object or key gives the English text, and no error');
+
+check(isset(JsonSchema::optionColumns()['metadata']), 'option metadata is in the JSON schema');
+check(JsonValidator::validate($collection([
+    $field([
+        'field_key' => 'base_rom',
+        'html_type' => 'select',
+        'field_type' => 'int',
+        'options' => [['value_id' => 1, 'value' => 'ROM', 'metadata' => ['platform' => 'gba', 'revision' => 0]]],
+    ]),
+])) === [], 'option metadata with freeform keys is valid');
+check(
+    paths(JsonValidator::validate($collection([], [
+        'feature_flags' => ['releases_enabled' => true, 'some_other_flag' => true],
+    ]))) === ['$.feature_flags.some_other_flag'],
+    'unknown feature_flags keys are rejected'
+);
+check(JsonValidator::validate($collection([], ['feature_flags' => ['releases_enabled' => true, 'releases_require_output_sha1' => true]])) === [], 'collection feature_flags with known booleans is valid');
+check(
+    in_array('$.feature_flags.releases_enabled', paths(JsonValidator::validate($collection([], ['feature_flags' => ['releases_enabled' => 'yes']]))), true),
+    'feature_flags values must be booleans'
+);
+
+$exportedMeta = JsonExporter::field(
+    ['field_key' => 'base_rom', 'field_label' => 'ROM', 'html_type' => 'select', 'field_type' => 'int'],
+    [['value_id' => 1, 'value' => 'ROM', 'metadata' => json_encode(['platform' => 'gba', 'revision' => 0])]]
+);
+check(
+    ($exportedMeta['options'][0]['metadata'] ?? null) === ['platform' => 'gba', 'revision' => 0],
+    'exporter decodes option metadata to a JSON object'
+);
+$exportedFlags = JsonExporter::collection(
+    ['name' => 'Hacks', 'json_version' => '1.0.0', 'feature_flags' => '{"releases_enabled":true,"releases_allow_drafts":false,"releases_allow_archived":false,"releases_track_downloads":false,"releases_require_output_sha1":true}'],
+    [],
+    []
+);
+check(
+    ($exportedFlags['feature_flags']['releases_enabled'] ?? false) === true
+        && ($exportedFlags['feature_flags']['releases_require_output_sha1'] ?? false) === true,
+    'exporter writes all feature flag keys'
+);
 
 echo "{$passes} passed, {$failures} failed\n";
 

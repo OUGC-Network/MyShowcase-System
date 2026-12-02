@@ -108,12 +108,56 @@ final class FeatureFlags
     /** @param array<string, mixed> $post */
     public static function fromFormPost(array $post): string
     {
-        $flags = self::defaultsForForm();
+        return self::mergeFormPost($post, null);
+    }
 
-        foreach (array_keys($flags) as $key) {
-            $flags[$key] = !empty($post['feature_flag_' . $key]);
+    /**
+     * Builds storage JSON from ACP checkboxes, updating the five known keys and keeping any others already stored.
+     *
+     * @param array<string, mixed> $post
+     */
+    public static function mergeFormPost(array $post, array|string|null $existingRaw): string
+    {
+        $merged = self::decode($existingRaw);
+
+        foreach (self::defaultsForForm() as $key => $default) {
+            $merged[$key] = !empty($post['feature_flag_' . $key]);
         }
 
-        return self::encode($flags);
+        return self::encode($merged);
+    }
+
+    /**
+     * Merges a JSON import object into the five known flags (missing keys default to false).
+     *
+     * @param array<string, mixed> $fromFile
+     * @return array<string, bool>
+     */
+    public static function importFlagsArray(array $fromFile): array
+    {
+        return self::normalizeKnownFlags($fromFile);
+    }
+
+    /** @param array<string, mixed> $flags */
+    public static function encodeImport(array $flags): string
+    {
+        return self::encode(self::importFlagsArray($flags));
+    }
+
+    /**
+     * @param array<string, mixed> $flags
+     * @return array<string, bool>
+     */
+    public static function normalizeKnownFlags(array $flags): array
+    {
+        $normalized = self::defaultsForForm();
+
+        foreach ($normalized as $key => $default) {
+            if (array_key_exists($key, $flags)) {
+                $normalized[$key] = !empty($flags[$key]);
+            }
+        }
+
+        return $normalized;
     }
 }

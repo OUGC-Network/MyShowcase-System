@@ -19,6 +19,7 @@ use function MyShowcase\Plugin\Functions\fieldTypesGet;
 
 use MyShowcase\Enum\FieldHtmlTypes;
 use MyShowcase\Service\FieldService;
+use MyShowcase\Util\FeatureFlags;
 use MyShowcase\Util\FieldBoundUtil;
 
 /** Checks a decoded file and returns every problem, each with its JSON path. */
@@ -68,8 +69,12 @@ final class JsonValidator
     {
         $errors = [];
 
-        foreach (array_diff(array_keys($data), ['type', 'version', 'name', 'fields']) as $property) {
+        foreach (array_diff(array_keys($data), ['type', 'version', 'name', 'fields', 'feature_flags']) as $property) {
             $errors[] = self::error('$.' . $property, 'is not a property a collection file can have');
+        }
+
+        if (array_key_exists('feature_flags', $data)) {
+            $errors = array_merge($errors, self::featureFlags($data['feature_flags'], '$.feature_flags'));
         }
 
         if (!isset($data['name']) || !is_string($data['name']) || $data['name'] === '' || strlen($data['name']) > 50) {
@@ -315,7 +320,13 @@ final class JsonValidator
             }
 
             foreach ($columns as $name => $definition) {
-                if ($name !== 'value_id' && array_key_exists($name, $option)) {
+                if ($name === 'value_id' || !array_key_exists($name, $option)) {
+                    continue;
+                }
+
+                if ($name === 'metadata') {
+                    $errors = array_merge($errors, self::metadata($option[$name], "{$optionPath}.metadata"));
+                } else {
                     $errors = array_merge($errors, self::value($option[$name], $definition, "{$optionPath}.{$name}"));
                 }
             }
@@ -380,6 +391,60 @@ final class JsonValidator
             return [];
         }
 
+        if ($type === 'text') {
+            if (!is_string($value)) {
+                return [self::error($path, 'must be text')];
+            }
+
+            if (strlen($value) > 65535) {
+                return [self::error($path, 'must be at most 65535 characters')];
+            }
+
+            return [];
+        }
+
         return [self::error($path, 'has a type the sync does not support')];
+    }
+
+    private static function metadata(mixed $value, string $path): array
+    {
+        if (!is_array($value) || array_is_list($value)) {
+            return [self::error($path, 'must be a JSON object')];
+        }
+
+        $encoded = json_encode($value);
+
+        if ($encoded === false) {
+            return [self::error($path, 'must encode to JSON')];
+        }
+
+        if (strlen($encoded) > 65535) {
+            return [self::error($path, 'must encode to JSON of at most 65535 bytes')];
+        }
+
+        return [];
+    }
+
+    private static function featureFlags(mixed $value, string $path): array
+    {
+        $errors = [];
+
+        if (!is_array($value) || array_is_list($value)) {
+            return [self::error($path, 'must be an object')];
+        }
+
+        $known = array_keys(FeatureFlags::defaultsForForm());
+
+        foreach (array_diff(array_keys($value), $known) as $unknown) {
+            $errors[] = self::error("{$path}.{$unknown}", 'is not a known feature flag');
+        }
+
+        foreach ($known as $key) {
+            if (array_key_exists($key, $value) && !is_bool($value[$key])) {
+                $errors[] = self::error("{$path}.{$key}", 'must be true or false');
+            }
+        }
+
+        return $errors;
     }
 }

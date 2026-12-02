@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace MyShowcase\Service\JsonSync;
 
+use MyShowcase\Util\FeatureFlags;
+
 /**
  * Builds the ordered plan of what applying a file would do. Pure: the current state of the database is passed in
  * (see JsonState), nothing is read or written here. A plan never deletes a row, a column or an entry.
@@ -53,6 +55,19 @@ final class JsonPlanner
                 "Rename the collection from \"{$row['name']}\" to \"{$decoded['name']}\"",
                 ['name' => $decoded['name']]
             );
+        }
+
+        if (array_key_exists('feature_flags', $decoded)) {
+            $stored = $row !== null ? FeatureFlags::forCollection($row)->all() : FeatureFlags::defaultsForForm();
+            $incoming = FeatureFlags::importFlagsArray(is_array($decoded['feature_flags']) ? $decoded['feature_flags'] : []);
+
+            if ($incoming !== $stored) {
+                $steps[] = self::step(
+                    'collection_feature_flags',
+                    'Update collection feature flags',
+                    ['feature_flags' => $decoded['feature_flags']]
+                );
+            }
         }
 
         // 2. renames, 3. additions, 4. updates

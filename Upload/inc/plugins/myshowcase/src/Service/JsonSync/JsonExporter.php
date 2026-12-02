@@ -13,6 +13,8 @@ declare(strict_types=1);
 
 namespace MyShowcase\Service\JsonSync;
 
+use MyShowcase\Util\FeatureFlags;
+
 /**
  * Builds the JSON of existing rows in the file format. Pure: it gets the rows and returns an array; nothing is
  * read or written. Values equal to the column default are left out, so what is exported is what a file needs.
@@ -31,7 +33,7 @@ final class JsonExporter
     {
         usort($fields, static fn($a, $b) => [(int)$a['display_order'], (int)$a['field_id']] <=> [(int)$b['display_order'], (int)$b['field_id']]);
 
-        return [
+        $export = [
             'type' => 'collection',
             'version' => (string)($collection['json_version'] ?? '') !== '' ? $collection['json_version'] : '1.0.0',
             'name' => (string)$collection['name'],
@@ -40,6 +42,14 @@ final class JsonExporter
                 $fields
             ),
         ];
+
+        $flags = FeatureFlags::forCollection($collection)->all();
+
+        if ($flags !== FeatureFlags::defaultsForForm() || ($collection['feature_flags'] ?? '') !== '') {
+            $export['feature_flags'] = $flags;
+        }
+
+        return $export;
     }
 
     /** Decision D148: a stored group list restricts the item unless it is empty or lists -1 (all groups). */
@@ -102,9 +112,21 @@ final class JsonExporter
                 $export = ['value_id' => (int)$option['value_id'], 'value' => (string)$option['value']];
 
                 foreach (JsonSchema::optionColumns() as $name => $definition) {
-                    if (!isset($export[$name]) && isset($option[$name]) && (string)$option[$name] !== JsonSchema::defaultOf($definition)) {
-                        $export[$name] = self::cast($option[$name], $definition);
+                    if (isset($export[$name]) || !isset($option[$name]) || (string)$option[$name] === JsonSchema::defaultOf($definition)) {
+                        continue;
                     }
+
+                    if ($name === 'metadata') {
+                        $decoded = json_decode((string)$option['metadata'], true);
+
+                        if (is_array($decoded) && !array_is_list($decoded)) {
+                            $export['metadata'] = $decoded;
+                        }
+
+                        continue;
+                    }
+
+                    $export[$name] = self::cast($option[$name], $definition);
                 }
 
                 return $export;
