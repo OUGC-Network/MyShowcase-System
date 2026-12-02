@@ -17,7 +17,7 @@ python3 tests/json-sync/http/run.py --engine sqlite|mysql|pgsql --mybb /path/to/
 
 It copies the MyBB 1.9 tree you point it at into a scratch directory (the source is never modified), installs it with
 MyBB's own CLI installer (`bin/cli install`) under an admin account and password generated for the run, installs
-MyShowcase from this working tree (symlinks; `composer install` runs in the plugin directory if `vendor/` is missing),
+MyShowcase from this working tree (symlinks; the plugin no longer requires its own Composer `vendor/` directory),
 installs the real PluginLibrary (downloaded once from its official repository, `--pluginlibrary stub` uses a minimal
 stand-in), activates the plugin through the ACP, starts PHP's built-in server and drives the ACP over HTTP with a
 cookie jar and real post keys. About 130 checks: regression of the ordinary ACP flows, create from JSON, locked inputs

@@ -7,28 +7,27 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 **MyShowcase System** is a MyBB forum plugin (v2.5.2) that adds showcase/portfolio functionality to MyBB forums. It is
 deployed by uploading files into a MyBB installation — there is no standalone server.
 
-- **Language**: PHP 8.1+ with `declare(strict_types=1)` throughout
-- **Core dependencies**: Symfony 8.x (Routing, Forms, DependencyInjection, String, UID), TNTSearch 5.x, Predis
-- **Static analysis**: PHPStan 2.1 (root `composer.json`)
+- **Language**: PHP 8.2+ with `declare(strict_types=1)` throughout
+- **Runtime dependencies**: Symfony routing, HTTP foundation, string, and event dispatcher via **MyBB** `inc/vendor/` (no plugin `composer.json`)
+- **Static analysis**: PHPStan via `inc/plugins/myshowcase/phpstan.neon` (see `ARCHITECTURE.md`)
 
 ## Dependency Installation
 
-```bash
-# Root-level (PHPStan dev tooling)
-composer install
-
-# Plugin runtime dependencies
-cd inc/plugins/myshowcase
-composer install
-```
+Install MyBB's Composer dependencies (`inc/vendor/`). The plugin itself does not require `composer install` inside `inc/plugins/myshowcase/`.
 
 ## Static Analysis
 
+Use MyBB's Composer vendor for Symfony symbols and `phpstan.neon` in the plugin directory:
+
 ```bash
-vendor/bin/phpstan analyze inc/plugins/myshowcase/src/
+export MYBB_BOARD_ROOT=/path/to/mybb-1.9
+export MYBB_VENDOR_AUTOLOAD="$MYBB_BOARD_ROOT/inc/vendor/autoload.php"
+$MYBB_BOARD_ROOT/vendor/bin/phpstan analyse -c Upload/inc/plugins/myshowcase/phpstan.neon
 ```
 
-There are no automated tests. PHPStan is the only quality gate.
+Public properties: `custom_fields` is an alias of `custom_fields_collection` (same object). `config` holds the selected showcase's cached config row.
+
+Automated verification lives under `tests/` (HTTP features, folder domain, import, JSON sync, showcase lifecycle fixtures, and `tests/util/run.php`). PHPStan complements those suites; it does not replace them.
 
 ## Architecture
 
@@ -36,7 +35,7 @@ There are no automated tests. PHPStan is the only quality gate.
 
 | File                                     | Purpose                                                                  |
 |------------------------------------------|--------------------------------------------------------------------------|
-| `showcase.php`                           | Public-facing frontend; bootstraps the container and dispatches requests |
+| `showcase.php`                           | Public-facing frontend; constructs `Showcase` and dispatches requests |
 | `inc/plugins/myshowcase/admin.php`       | Admin Control Panel integration (plugin install/uninstall/settings)      |
 | `inc/plugins/myshowcase/forum_hooks.php` | MyBB frontend hook registrations                                         |
 | `inc/plugins/myshowcase/admin_hooks.php` | MyBB ACP hook registrations                                              |
@@ -45,12 +44,11 @@ There are no automated tests. PHPStan is the only quality gate.
 
 ```
 showcase.php
-  → Container::__construct()      # Wires all services via Symfony DI
-  → Showcase::__construct()        # Initializes context and registers routes
-  → Routing::getMatch()           # Symfony Router matches URL → route name + params
-  → Controller::action()          # Handles request, calls services
-  → RenderManager::templateGet()  # Renders Twig template
-  → output_page()                 # MyBB outputs HTML
+  → new Showcase($db, $mybb, $cache, $lang)   # Direct application construction
+  → Routing::getMatch()                        # Symfony Router matches URL → route name + params
+  → Controller::action()                       # Handles request, calls services
+  → RenderManager::templateGet()             # Renders Twig template
+  → output_page()                              # MyBB outputs HTML
 ```
 
 ### Layer Responsibilities (`inc/plugins/myshowcase/src/`)
