@@ -6,7 +6,11 @@ there with MyBB's own CLI installer, using an admin account and password generat
 import os, secrets, shutil, subprocess, sqlite3, sys, time, urllib.request
 
 REPO = os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..', '..'))
-PLUGIN = os.path.join(REPO, 'Upload')
+PLUGIN = os.environ.get('MYSHOWCASE_PLUGIN_UPLOAD', os.path.join(REPO, 'Upload'))
+
+
+def php_bin() -> str:
+    return os.environ.get('PHP_BIN') or shutil.which('php') or 'php'
 PL_URL = 'https://raw.githubusercontent.com/frostschutz/PluginLibrary/master/inc/plugins/pluginlibrary.php'
 
 STUB = r'''<?php
@@ -210,18 +214,17 @@ def _install(ctx, mybb, scratch, port, pl_mode, pl_file):
         base = [env['PSQL_BIN'], '-h', env['PGHOST'], '-p', env['PGPORT'], '-U', env['PGUSER'], '-d', 'postgres', '-q']
         subprocess.run(base + ['-c', f'DROP DATABASE IF EXISTS {dbname}', '-c', f'CREATE DATABASE {dbname}'], check=True, env={**os.environ, 'LC_ALL': 'en_US.UTF-8'})
         dbargs = ['-p', 'db_engine=pgsql', '-p', f"db_host={env['PGHOST']}:{env['PGPORT']}", '-p', f"db_user={env['PGUSER']}", '-p', 'db_password=', '-p', f'db_name={dbname}']
-    r = subprocess.run(['php', 'bin/cli', 'install', '-n'] + dbargs + common, cwd=board, capture_output=True, text=True)
-    if 'Installed' not in subprocess.run(['php', 'bin/cli', 'status'], cwd=board, capture_output=True, text=True).stdout:
+    r = subprocess.run([php_bin(), 'bin/cli', 'install', '-n'] + dbargs + common, cwd=board, capture_output=True, text=True)
+    if 'Installed' not in subprocess.run([php_bin(), 'bin/cli', 'status'], cwd=board, capture_output=True, text=True).stdout:
         raise RuntimeError('install failed:\n' + r.stdout[-1500:] + r.stderr[-500:])
     # the plugin: symlinks into this working tree; imports/ is a private copy the tests may edit
     plugin_dir = os.path.join(board, 'inc', 'plugins', 'myshowcase')
     src = os.path.join(PLUGIN, 'inc', 'plugins', 'myshowcase')
-    if not os.path.isdir(os.path.join(src, 'vendor')):
-        subprocess.run(['composer', 'install', '--no-interaction', '--no-progress'], cwd=src, check=True)
     os.makedirs(plugin_dir)
     for n in os.listdir(src):
-        if n != 'imports':
-            os.symlink(os.path.join(src, n), os.path.join(plugin_dir, n))
+        if n in ('imports', 'vendor', 'composer.json', 'composer.lock'):
+            continue
+        os.symlink(os.path.join(src, n), os.path.join(plugin_dir, n))
     shutil.copytree(os.path.join(src, 'imports'), os.path.join(plugin_dir, 'imports'))
     os.symlink(os.path.join(PLUGIN, 'inc', 'plugins', 'myshowcase.php'), os.path.join(board, 'inc', 'plugins', 'myshowcase.php'))
     os.makedirs(os.path.join(board, 'admin', 'modules'), exist_ok=True)
@@ -233,7 +236,7 @@ def _install(ctx, mybb, scratch, port, pl_mode, pl_file):
             if 'myshowcase' in n and n.endswith('.lang.php'):
                 os.symlink(os.path.join(d, n), os.path.join(board, 'inc', 'languages', 'english', sub, n))
     open(os.path.join(board, 'inc', 'plugins', 'pluginlibrary.php'), 'w').write(pluginlibrary(scratch, pl_mode, pl_file))
-    ctx.server = subprocess.Popen(['php', '-S', f'127.0.0.1:{port}', '-t', board], stdout=open(os.path.join(scratch, f'php_{engine}.log'), 'w'), stderr=subprocess.STDOUT)
+    ctx.server = subprocess.Popen([php_bin(), '-S', f'127.0.0.1:{port}', '-t', board], stdout=open(os.path.join(scratch, f'php_{engine}.log'), 'w'), stderr=subprocess.STDOUT)
     time.sleep(1.5)
     return ctx
 

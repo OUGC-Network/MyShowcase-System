@@ -95,8 +95,6 @@ if (defined('IN_ADMINCP')) {
     hooksAdd('MyShowcase\Hooks\Forum');
 }
 
-require_once ROOT . '/vendor/autoload.php';
-
 require_once ROOT . '/Hooks/Shared.php';
 
 hooksAdd('MyShowcase\Hooks\Shared');
