@@ -176,6 +176,41 @@ const TABLES_DATA = [
             'unsigned' => true,
             'default' => 0
         ],
+        'release_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'target_field_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'target_value_id' => [
+            'type' => 'VARCHAR',
+            'size' => 120,
+            'default' => '',
+        ],
+        'file_hash' => [
+            'type' => 'VARCHAR',
+            'size' => 64,
+            'default' => '',
+        ],
+        'output_sha1' => [
+            'type' => 'VARCHAR',
+            'size' => 40,
+            'default' => '',
+        ],
+        'output_size' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'output_file_name' => [
+            'type' => 'VARCHAR',
+            'size' => 120,
+            'default' => '',
+        ],
         'thumbnail_name' => [
             'type' => 'VARCHAR',
             'size' => 120,
@@ -1269,6 +1304,10 @@ const TABLES_DATA = [
             'size' => 64,
             'default' => '',
         ],
+        'feature_flags' => [
+            'type' => 'TEXT',
+            'null' => true,
+        ],
     ],
     'myshowcase_permissions' => [
         'permission_id' => [
@@ -2223,6 +2262,10 @@ const TABLES_DATA = [
             'default' => 0,
             'input_type' => FormTypes::Number
         ],
+        'metadata' => [
+            'type' => 'TEXT',
+            'null' => true,
+        ],
         'allowed_groups_fill' => [
             'type' => 'VARCHAR',
             'size' => 120,
@@ -2353,8 +2396,79 @@ const TABLES_DATA = [
             'size' => 120,
             'default' => '',
         ],
+        'display_order' => [
+            'type' => 'SMALLINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
         'unique_keys' => ['entry_field_value' => ['showcase_id', 'entry_id', 'field_id', 'value_id']],
         'keys' => ['field_value_lookup' => ['field_id', 'value_id', 'showcase_id']],
+    ],
+    'myshowcase_releases' => [
+        'release_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'auto_increment' => true,
+            'primary_key' => true,
+        ],
+        'showcase_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'entry_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'version' => [
+            'type' => 'VARCHAR',
+            'size' => 40,
+            'default' => '',
+        ],
+        'changelog' => [
+            'type' => 'TEXT',
+            'null' => true,
+        ],
+        'status' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 1,
+        ],
+        'is_draft' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'is_archived' => [
+            'type' => 'TINYINT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'published_at' => [
+            'type' => 'DATETIME',
+            'null' => true,
+        ],
+        'dateline' => [
+            'type' => 'DATETIME',
+        ],
+        'user_id' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'downloads' => [
+            'type' => 'INT',
+            'unsigned' => true,
+            'default' => 0,
+        ],
+        'ipaddress' => [
+            'type' => 'VARBINARY',
+            'size' => 16,
+            'default' => '',
+        ],
+        'unique_keys' => ['showcase_entry_version' => ['showcase_id', 'entry_id', 'version']],
+        'keys' => ['entry_release_list' => ['entry_id', 'is_draft', 'is_archived', 'published_at']],
     ],
     'myshowcase_logs' => [
         'log_id' => [
