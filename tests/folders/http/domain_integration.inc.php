@@ -43,7 +43,7 @@ $check($errors === [], 'json validator accepts folder config defaults');
 $cacheManager = new CacheManager($db, $cache);
 $cacheManager->update(CacheDataTypes::Config);
 $cacheManager->update(CacheDataTypes::Permissions);
-$entity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
+$entity = (new BuildShowcase())->getShowcase($gallery)->showcase;
 $check($entity instanceof \MyShowcase\Entity\ShowcaseEntity, 'showcase context exposes config entity');
 $check(
     (int)$entity->folders_enabled === 0
@@ -68,7 +68,7 @@ $check(
     'registered folder defaults via repository path'
 );
 
-$ctx = (new BuildShowcase())->getShowcase($gallery)->context;
+$ctx = (new BuildShowcase())->getShowcase($gallery);
 $ctx->users_manager->addUser([
     'uid' => $memberUid,
     'usergroup' => REGISTERED_GROUP_ID,

@@ -302,7 +302,7 @@ if ($command === 'concurrency-run') {
 
   if ($raceOrder === 'contention_config_lock' && $worker === 1 && in_array($scenario, ['C08', 'C09'], true)) {
         require_once __DIR__ . '/contention_folders_repository.php';
-        $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
+        $showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->showcase;
         $contentionRepo = new \MyShowcase\Tests\Folders\Http\ContentionFoldersRepository($db, $showcaseEntity, $statePath, $runPhase);
         $foldersProperty = (new ReflectionClass(\MyShowcase\Service\FoldersManager::class))->getProperty('folders');
         $foldersProperty->setAccessible(true);
@@ -356,7 +356,7 @@ if ($command === 'concurrency-run') {
                 : ['ok' => $mg->addEntryToFolder((int)$state['folder_id'], (int)$state['entry_id']), 'operation' => 'addEntryToFolder'],
             'C06' => $worker === 0
                 ? (static function () use ($gallery, $state): array {
-                    $deleted = (new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry((int)$state['entry_id']);
+                    $deleted = (new BuildShowcase())->getShowcase($gallery)->entries_manager->deleteEntry((int)$state['entry_id']);
 
                     return ['ok' => $deleted !== false, 'operation' => 'deleteEntry', 'target_entry_id' => (int)$state['entry_id']];
                 })()
@@ -518,7 +518,8 @@ if ($command === 'concurrency-verify') {
     $gallery = (int)($state['gallery'] ?? 0);
     $blog = (int)($state['blog'] ?? 0);
     $uid = (int)($state['uid'] ?? 0);
-    $mg = $manager('gallery');
+    // C07 deletes the gallery showcase before verify; do not bootstrap Showcase for it.
+    $mg = $scenario === 'C07' ? null : $manager('gallery');
 
     if ($verifyPhase === '4a' && $scenario === 'C04') {
         $phaseA = $state['subcase_4a_workers'] ?? null;

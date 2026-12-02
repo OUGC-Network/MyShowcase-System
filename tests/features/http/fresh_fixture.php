@@ -258,7 +258,7 @@ switch ($command) {
     case 'file-url':
         // the public URL an export writes for an attachment (decision D238): the plain form, whatever the mode
         $route = $argv[2];
-        $ctx = (new \MyShowcase\Util\BuildShowcase())->getShowcase($showcaseId($route))->context;
+        $ctx = (new \MyShowcase\Util\BuildShowcase())->getShowcase($showcaseId($route));
         $access = new \MyShowcase\Service\AttachmentAccess($ctx);
         $out(['url' => $access->publicUrl($argv[3], $argv[4])]);
         break;
@@ -266,7 +266,7 @@ switch ($command) {
     case 'own-url':
         // the attachment an import reads from a file URL of this board (decisions D52, D58), or null
         $route = $argv[2];
-        $ctx = (new \MyShowcase\Util\BuildShowcase())->getShowcase($showcaseId($route))->context;
+        $ctx = (new \MyShowcase\Util\BuildShowcase())->getShowcase($showcaseId($route));
         $access = new \MyShowcase\Service\AttachmentAccess($ctx);
         $url = \MyShowcase\Util\ExternalUrl::parse($argv[3], $access->ownPorts($argv[3]));
         $own = $access->ownAttachment($url);

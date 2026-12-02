@@ -153,7 +153,7 @@ $connectionTxnActive = static function () use ($db): ?bool {
     };
 };
 
-$showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->context->showcase;
+$showcaseEntity = (new BuildShowcase())->getShowcase($gallery)->showcase;
 $primaryRepo = $mg->foldersRepository();
 $dbDriverClass = $db::class;
 $check($dbDriverClass !== '', 'r11 runtime db driver ' . $dbDriverClass);

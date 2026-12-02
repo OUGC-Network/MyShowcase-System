@@ -21,8 +21,6 @@ if (!defined('IN_MYBB')) {
     die('Direct initialization of this file is not allowed.<br /><br />Please make sure IN_MYBB is defined.');
 }
 
-require_once ROOT . '/vendor/autoload.php';
-
 global $db, $mybb, $lang, $page;
 
 (new AdminManager($db, $mybb, $lang, $page));

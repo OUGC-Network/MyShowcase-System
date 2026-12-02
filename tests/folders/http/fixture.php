@@ -8,6 +8,21 @@ declare(strict_types=1);
  *   php tests/folders/http/fixture.php run-checks
  */
 
+use MyShowcase\Enum\CacheDataTypes;
+use MyShowcase\Enum\FolderVisibilities;
+use MyShowcase\Service\CacheManager;
+use MyShowcase\Repository\FoldersRepository;
+use MyShowcase\Repository\PermissionsRepository;
+use MyShowcase\Service\FoldersManager;
+use MyShowcase\Service\SchemaManager;
+use MyShowcase\Util\BuildShowcase;
+
+use function MyShowcase\Plugin\Functions\showcaseDelete;
+
+use const MyShowcase\Plugin\Core\GUEST_GROUP_ID;
+use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
+use const MyShowcase\Plugin\Core\TABLES_DATA;
+
 define('IN_MYBB', 1);
 define('IN_ADMINCP', 1);
 define('NO_ONLINE', 1);
@@ -34,6 +49,11 @@ require './inc/init.php';
 
 global $db, $cache;
 
+$cacheManager = new CacheManager($db, $cache);
+foreach ([CacheDataTypes::Config, CacheDataTypes::Permissions, CacheDataTypes::Fields] as $cacheType) {
+    $cacheManager->update($cacheType);
+}
+
 if ($concBootstrap) {
     concurrency_bootstrap_exit();
 
@@ -41,19 +61,6 @@ if ($concBootstrap) {
         concurrency_configure_sqlite_connection($db);
     }
 }
-
-use MyShowcase\Enum\FolderVisibilities;
-use MyShowcase\Repository\FoldersRepository;
-use MyShowcase\Repository\PermissionsRepository;
-use MyShowcase\Service\FoldersManager;
-use MyShowcase\Service\SchemaManager;
-use MyShowcase\Util\BuildShowcase;
-
-use function MyShowcase\Plugin\Functions\showcaseDelete;
-
-use const MyShowcase\Plugin\Core\GUEST_GROUP_ID;
-use const MyShowcase\Plugin\Core\REGISTERED_GROUP_ID;
-use const MyShowcase\Plugin\Core\TABLES_DATA;
 
 $passes = 0;
 $failures = [];
@@ -147,7 +154,9 @@ $insertEntry = static function (int $sid, int $uid, int $entry_id = 0, string $p
 };
 
 $manager = static function (string $route) use ($showcaseId): FoldersManager {
-    return (new BuildShowcase())->getShowcase($showcaseId($route))->context->folders_manager;
+    $id = $showcaseId($route);
+
+    return (new BuildShowcase())->getShowcase($id, $route)->folders_manager;
 };
 
 switch ($command) {
@@ -187,7 +196,7 @@ switch ($command) {
         $folderB = (int)$mb->createFolder($memberUid, 'Blog folder');
         $check($folderB > 0 && $mb->addEntryToFolder($folderB, $sharedEntry), 'blog membership same entry id');
 
-        (new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry($sharedEntry);
+        (new BuildShowcase())->getShowcase($gallery, 'gallery')->entries_manager->deleteEntry($sharedEntry);
 
         $gCount = (int)$db->fetch_field(
             $db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$folderA}' AND entry_id='{$sharedEntry}'"),

@@ -40,16 +40,16 @@ function msc_test_probe_decide($controller): void
 {
     global $mybb;
 
-    if (!class_exists('MyShowcase\\Service\\AttachmentAccess') || !is_object($controller) || !isset($controller->context)) {
+    if (!class_exists('MyShowcase\\Service\\AttachmentAccess') || !is_object($controller) || !isset($controller->showcase)) {
         return;
     }
 
-    $access = new MyShowcase\Service\AttachmentAccess($controller->context);
+    $access = new MyShowcase\Service\AttachmentAccess($controller->showcase);
 
     $decision = $access->decide($controller->attachment_data, (bool)$controller->is_thumbnail, $access->attachmentTypes());
 
     $line = [
-        'uid' => (int)$controller->context->current_user->uid,
+        'uid' => (int)$controller->current_user->uid,
         'attachment_id' => (int)($controller->attachment_data['attachment_id'] ?? 0),
         'thumbnail' => (bool)$controller->is_thumbnail,
         'decision' => $decision,

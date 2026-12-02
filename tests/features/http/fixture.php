@@ -232,7 +232,7 @@ switch ($command) {
     case 'delete-entry':
         // What the pruning task does for each old entry, outside a forum request.
         $showcase = (new BuildShowcase())->getShowcase($showcaseId($argv[2]));
-        $out(['deleted' => $showcase->context->entries_manager->deleteEntry((int)$argv[3])]);
+        $out(['deleted' => $showcase->entries_manager->deleteEntry((int)$argv[3])]);
         break;
     case 'delete-user':
         require_once MYBB_ROOT . 'inc/datahandlers/user.php';
@@ -250,12 +250,12 @@ switch ($command) {
     case 'portal-render':
         // The portal template has no caller in the plugin: render it with the main list's entry URL helper.
         $showcase = (new BuildShowcase())->getShowcase($showcaseId($argv[2]));
-        $row = $db->fetch_array($db->simple_select('myshowcase_data' . $showcase->context->showcase->showcase_id, 'public_id, entry_slug_custom', '', ['limit' => 1]));
-        $url = $showcase->context->routing->url(
+        $row = $db->fetch_array($db->simple_select('myshowcase_data' . $showcase->showcase->showcase_id, 'public_id, entry_slug_custom', '', ['limit' => 1]));
+        $url = $showcase->routing->url(
             \MyShowcase\Enum\Routes::EntryView,
             ['entry_public_id' => $row['public_id'], 'entry_slug_custom' => $row['entry_slug_custom'] ?: 'x']
         );
-        $html = $showcase->context->render_manager->templateGet('portal_rand_showcase', [
+        $html = $showcase->render_manager->templateGet('portal_rand_showcase', [
             'theme' => ['borderwidth' => 1, 'tablespace' => 4],
             'entry_data' => ['extra_data' => ['url' => $url]],
             'entryDescription' => 'x', 'userName' => 'x', 'entryViews' => 0, 'entryComments' => 0, 'entryImage' => '',

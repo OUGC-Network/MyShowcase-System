@@ -17,7 +17,7 @@ $softMembershipId = (int)$db->fetch_field(
     $db->simple_select('myshowcase_folder_entries', 'folder_entry_id', "folder_id='{$softFolder}' AND entry_id='{$softEntry}'"),
     'folder_entry_id'
 );
-$softCtx = (new BuildShowcase())->getShowcase($gallery)->context;
+$softCtx = (new BuildShowcase())->getShowcase($gallery);
 $softRow = $db->fetch_array($db->simple_select("myshowcase_data{$gallery}", '*', "entry_id='{$softEntry}'"));
 $softCtx->entries_repository->updateEntry(
     $softCtx->entries_manager->generateEntry(array_merge($softRow, ['status' => ContentStatuses::SoftDeleted]))
@@ -53,7 +53,7 @@ $gallerySharedFolder = (int)$mg->createFolder($memberUid, 'Gallery share');
 $blogSharedFolder = (int)$mb->createFolder($memberUid, 'Blog share');
 $check($mg->addEntryToFolder($gallerySharedFolder, $galleryShared), 'gallery membership same numeric id');
 $check($mb->addEntryToFolder($blogSharedFolder, $blogShared), 'blog membership same numeric id');
-$check((new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry($galleryShared) !== false, 'permanent gallery delete');
+$check((new BuildShowcase())->getShowcase($gallery)->entries_manager->deleteEntry($galleryShared) !== false, 'permanent gallery delete');
 $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$gallerySharedFolder}' AND entry_id='{$galleryShared}'"), 'c') === 0,
     'gallery permanent delete removes gallery membership'
@@ -120,7 +120,7 @@ $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$lifeFolder}' AND entry_id='{$lifeEntry}'"), 'c') === 1,
     'lifecycle membership exists before delete'
 );
-$check((new BuildShowcase())->getShowcase($gallery)->context->entries_manager->deleteEntry($lifeEntry) !== false, 'lifecycle entry delete');
+$check((new BuildShowcase())->getShowcase($gallery)->entries_manager->deleteEntry($lifeEntry) !== false, 'lifecycle entry delete');
 $check(
     (int)$db->fetch_field($db->simple_select('myshowcase_folder_entries', 'COUNT(folder_entry_id) AS c', "folder_id='{$lifeFolder}' AND entry_id='{$lifeEntry}'"), 'c') === 0,
     'lifecycle entry delete removes memberships'
