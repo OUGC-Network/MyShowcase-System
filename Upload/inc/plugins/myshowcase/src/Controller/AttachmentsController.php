@@ -346,6 +346,16 @@ class AttachmentsController extends BaseController
                 ['downloads' => $this->attachment_data['downloads'] + $this->download_count_increase],
                 (int)$this->attachment_data['attachment_id']
             );
+
+            $releaseId = (int)($this->attachment_data['release_id'] ?? 0);
+
+            if ($releaseId > 0) {
+                $this->showcase->releases_manager->incrementReleaseDownloads(
+                    $releaseId,
+                    (int)$this->showcase->showcase->showcase_id,
+                    (int)$this->attachment_data['entry_id']
+                );
+            }
         }
 
         // basename isn't UTF-8 safe. This is a workaround.

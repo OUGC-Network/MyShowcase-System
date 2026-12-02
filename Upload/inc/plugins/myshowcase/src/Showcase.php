@@ -46,8 +46,10 @@ use MyShowcase\Service\CacheManager;
 use MyShowcase\Service\CommentsManager;
 use MyShowcase\Service\EntriesManager;
 use MyShowcase\Service\FoldersManager;
+use MyShowcase\Service\ReleasesManager;
 use MyShowcase\Service\RenderManager;
 use MyShowcase\Service\UsersManager;
+use MyShowcase\Repository\ReleasesRepository;
 use MysqlPdoDbDriver;
 use PostgresPdoDbDriver;
 use RuntimeException;
@@ -68,6 +70,8 @@ class Showcase
     public FoldersManager $folders_manager;
     public CommentsManager $comments_manager;
     public AttachmentsManager $attachments_manager;
+    public ReleasesManager $releases_manager;
+    public ReleasesRepository $releases_repository;
     public RenderManager $render_manager;
     public ShowcasesRepository $showcases_repository;
     public AccessLogsRepository $access_logs_repository;
@@ -189,6 +193,8 @@ class Showcase
         $this->folders_manager = new FoldersManager($this->database, $showcase);
         $this->comments_manager = new CommentsManager($this);
         $this->attachments_manager = new AttachmentsManager($this);
+        $this->releases_repository = new ReleasesRepository($this->database, $showcase);
+        $this->releases_manager = new ReleasesManager($this);
         $this->render_manager = new RenderManager($this);
     }
 
@@ -308,6 +314,7 @@ class Showcase
         $this->mybb->binary_fields['myshowcase_attachments']['ipaddress'] = true;
         $this->mybb->binary_fields['myshowcase_attachments_download_logs']['ipaddress'] = true;
         $this->mybb->binary_fields['myshowcase_comments']['ipaddress'] = true;
+        $this->mybb->binary_fields['myshowcase_releases']['ipaddress'] = true;
     }
 
     /** What belongs to an entry is removed in one place, whichever path deleted the entry. */
