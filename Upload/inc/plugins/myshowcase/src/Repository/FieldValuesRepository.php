@@ -64,6 +64,70 @@ class FieldValuesRepository
     }
 
     /**
+     * Sort multi-value rows for card display: by field_values.display_order ascending when any is non-zero,
+     * else by myshowcase_field_data.display_order (1-based in the ACP).
+     *
+     * @param list<array<string, mixed>> $rows Rows with field_data_id, display_order, option_display_order
+     * @return list<string> field_data_id strings in display order
+     */
+    /**
+     * Splits multi-value save data: cache and replace rows follow option display_order; display_order values stay submission order.
+     *
+     * @param list<array{value_id: string, submission_order: int, option_display_order: int, field_data_id: int}> $pairs
+     * @return array{value_ids: list<string>, display_orders: list<int>, cache: string}
+     */
+    public static function alignMultiValueSaveRows(array $pairs): array
+    {
+        usort(
+            $pairs,
+            static fn(array $a, array $b): int => [(int)$a['option_display_order'], (int)$a['field_data_id']]
+                <=> [(int)$b['option_display_order'], (int)$b['field_data_id']]
+        );
+
+        $value_ids = array_map(static fn(array $row): string => (string)$row['value_id'], $pairs);
+        $display_orders = array_map(static fn(array $row): int => (int)$row['submission_order'], $pairs);
+
+        return [
+            'value_ids' => $value_ids,
+            'display_orders' => $display_orders,
+            'cache' => self::cacheOf($value_ids),
+        ];
+    }
+
+    public static function sortFieldDataIdsForDisplay(array $rows): array
+    {
+        if ($rows === []) {
+            return [];
+        }
+
+        $allZero = true;
+
+        foreach ($rows as $row) {
+            if ((int)($row['display_order'] ?? 0) !== 0) {
+                $allZero = false;
+
+                break;
+            }
+        }
+
+        if ($allZero) {
+            usort(
+                $rows,
+                static fn(array $a, array $b): int => [(int)($a['option_display_order'] ?? 0), (int)($a['field_data_id'] ?? 0)]
+                    <=> [(int)($b['option_display_order'] ?? 0), (int)($b['field_data_id'] ?? 0)]
+            );
+        } else {
+            usort(
+                $rows,
+                static fn(array $a, array $b): int => [(int)($a['display_order'] ?? 0), (int)($a['field_data_id'] ?? 0)]
+                    <=> [(int)($b['display_order'] ?? 0), (int)($b['field_data_id'] ?? 0)]
+            );
+        }
+
+        return array_map(static fn(array $row): string => (string)$row['field_data_id'], $rows);
+    }
+
+    /**
      * The value ids selected for one field of one entry, as the rows hold them.
      *
      * @return string[]
@@ -90,20 +154,22 @@ class FieldValuesRepository
      * Replaces the rows of one field of one entry with the given value ids. Callers run it inside begin()/commit().
      *
      * @param string[] $value_ids
+     * @param list<int> $display_orders Same length as $value_ids; 1-based submission order when set.
      */
-    public function replace(int $showcase_id, int $entry_id, int $field_id, array $value_ids): void
+    public function replace(int $showcase_id, int $entry_id, int $field_id, array $value_ids, array $display_orders = []): void
     {
         $this->database->delete_query(
             self::TABLE,
             "showcase_id='{$showcase_id}' AND entry_id='{$entry_id}' AND field_id='{$field_id}'"
         );
 
-        foreach ($value_ids as $value_id) {
+        foreach ($value_ids as $index => $value_id) {
             $this->database->insert_query(self::TABLE, [
                 'showcase_id' => $showcase_id,
                 'entry_id' => $entry_id,
                 'field_id' => $field_id,
                 'value_id' => $this->database->escape_string((string)$value_id),
+                'display_order' => (int)($display_orders[$index] ?? 0),
             ]);
         }
     }

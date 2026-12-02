@@ -157,15 +157,23 @@ class EntriesRepository
 
         if ($entry_ids !== []) {
             $query = $this->database->query(
-                "SELECT v.entry_id, v.field_id, d.field_data_id FROM {$this->database->table_prefix}myshowcase_field_values v " .
+                "SELECT v.entry_id, v.field_id, v.display_order, d.field_data_id, d.display_order AS option_display_order " .
+                "FROM {$this->database->table_prefix}myshowcase_field_values v " .
                 "INNER JOIN {$this->database->table_prefix}myshowcase_field_data d ON d.field_id=v.field_id AND d.value_id=v.value_id " .
                 "WHERE v.showcase_id='" . (int)$this->showcase->showcase_id . "' AND v.entry_id IN (" . implode(',', array_unique($entry_ids)) . ") " .
-                "AND v.field_id IN (" . implode(',', array_values($wanted)) . ") " .
-                'ORDER BY v.entry_id, v.field_id, d.display_order, d.field_data_id'
+                "AND v.field_id IN (" . implode(',', array_values($wanted)) . ") "
             );
 
+            $grouped = [];
+
             while ($row = $this->database->fetch_array($query)) {
-                $ids_by_entry[(int)$row['entry_id']][(int)$row['field_id']][] = (string)$row['field_data_id'];
+                $grouped[(int)$row['entry_id']][(int)$row['field_id']][] = $row;
+            }
+
+            foreach ($grouped as $entry_id => $by_field) {
+                foreach ($by_field as $field_id => $valueRows) {
+                    $ids_by_entry[$entry_id][$field_id] = FieldValuesRepository::sortFieldDataIdsForDisplay($valueRows);
+                }
             }
         }
 
@@ -289,7 +297,14 @@ class EntriesRepository
             foreach ($entry->multiple_values as $field_key => $value_ids) {
                 foreach ($custom_fields as $field_id => $field_definition) {
                     if ($field_definition['field_key'] === $field_key) {
-                        $values->replace((int)$this->showcase->showcase_id, $entry_id, (int)$field_id, $value_ids);
+                        $orders = $entry->multiple_value_display_order[$field_key] ?? [];
+                        $values->replace(
+                            (int)$this->showcase->showcase_id,
+                            $entry_id,
+                            (int)$field_id,
+                            $value_ids,
+                            $orders
+                        );
                     }
                 }
             }

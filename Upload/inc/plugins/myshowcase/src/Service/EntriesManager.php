@@ -915,10 +915,10 @@ class EntriesManager
             );
         }
 
-        $chosen = [];
+        $pairs = [];
 
-        foreach ($tokens as $token) {
-            if (preg_match('/^\d+$/', $token) !== 1 || !isset($options[(int)$token])) {
+        foreach ($tokens as $position => $token) {
+            if (preg_match('/^\d+$/', (string)$token) !== 1 || !isset($options[(int)$token])) {
                 $this->validateSetError('invalid_value', [$field_label]);
 
                 return;
@@ -933,21 +933,19 @@ class EntriesManager
                 return;
             }
 
-            $chosen[(int)$token] = $option;
+            $pairs[] = [
+                'value_id' => (string)$option['value_id'],
+                'submission_order' => $position + 1,
+                'option_display_order' => (int)$option['display_order'],
+                'field_data_id' => (int)$token,
+            ];
         }
 
-        $ordered = [];
+        $aligned = FieldValuesRepository::alignMultiValueSaveRows($pairs);
 
-        foreach ($chosen as $option_id => $option) {
-            $ordered[] = [(int)$option['display_order'], $option_id, (string)$option['value_id']];
-        }
-
-        usort($ordered, static fn(array $a, array $b): int => [$a[0], $a[1]] <=> [$b[0], $b[1]]);
-
-        $value_ids = array_column($ordered, 2);
-
-        $this->validation_entry->multiple_values[$key] = $value_ids;
-        $this->validation_entry->extra_data[$key] = FieldValuesRepository::cacheOf($value_ids);
+        $this->validation_entry->multiple_values[$key] = $aligned['value_ids'];
+        $this->validation_entry->multiple_value_display_order[$key] = $aligned['display_orders'];
+        $this->validation_entry->extra_data[$key] = $aligned['cache'];
     }
 
     /**

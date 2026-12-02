@@ -23,6 +23,9 @@ final class EntryEntity
      * @var array<string, string[]>
      */
     public array $multiple_values = [];
+
+    /** @var array<string, list<int>> Per field_key, display_order for each value in multiple_values (1-based). */
+    public array $multiple_value_display_order = [];
     public ?string $rendered_entry;
 
     public function __construct(
