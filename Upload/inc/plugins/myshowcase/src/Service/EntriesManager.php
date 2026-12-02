@@ -949,6 +949,72 @@ class EntriesManager
     }
 
     /**
+     * A multi-valued select2_users field: each token is a user id (users.uid), not a field_data option id.
+     */
+    private function validateSelect2UsersMultiple(\MyShowcase\Entity\CustomFieldEntity $field, string $field_label): void
+    {
+        $key = $field->field_key;
+        $posted = $this->validation_entry->extra_data[$key];
+        $tokens = [];
+
+        foreach (is_array($posted) ? $posted : explode(',', (string)$posted) as $token) {
+            if (is_scalar($token) && trim((string)$token) !== '') {
+                $tokens[] = trim((string)$token);
+            }
+        }
+
+        if ($tokens === [] && $this->validation_method === self::VALIDATION_METHOD_INSERT) {
+            $default = FieldDefaultUtil::valueFor($field);
+
+            if ($default !== null && (string)$default !== '') {
+                $tokens = [(string)$default];
+            }
+        }
+
+        if ($tokens === []) {
+            if ($field->is_required) {
+                $this->validateSetError('required_field', [$field_label]);
+            }
+
+            $this->validation_entry->multiple_values[$key] = [];
+            $this->validation_entry->multiple_value_display_order[$key] = [];
+            $this->validation_entry->extra_data[$key] = '';
+
+            return;
+        }
+
+        if (count($tokens) !== count(array_unique($tokens))) {
+            $this->validateSetError('invalid_value', [$field_label]);
+
+            return;
+        }
+
+        $value_ids = [];
+        $display_orders = [];
+
+        foreach ($tokens as $position => $token) {
+            if (preg_match('/^\d+$/', (string)$token) !== 1 || (int)$token < 1) {
+                $this->validateSetError('invalid_value', [$field_label]);
+
+                return;
+            }
+
+            if (!get_user((int)$token)) {
+                $this->validateSetError('invalid_value', [$field_label]);
+
+                return;
+            }
+
+            $value_ids[] = (string)(int)$token;
+            $display_orders[] = $position + 1;
+        }
+
+        $this->validation_entry->multiple_values[$key] = $value_ids;
+        $this->validation_entry->multiple_value_display_order[$key] = $display_orders;
+        $this->validation_entry->extra_data[$key] = '';
+    }
+
+    /**
      * Whether a submitted option id belongs to the field and is an option the current user's group may fill.
      */
     private function optionUsableForField(int $field_id, mixed $option_value): bool
@@ -1379,7 +1445,11 @@ class EntriesManager
             // A multiple-choice field takes a list of options (decisions D184, D122): its own rule, and the list is its value.
             if ($field->html_type !== FieldHtmlTypes::File &&
                 MultipleChoiceUtil::isMultiple((string)$field->html_type, $field->allow_multiple_values)) {
-                $this->validateMultipleValues($field, (int)$field_id, $field_label);
+                if ($field->html_type === FieldHtmlTypes::SelectUsers) {
+                    $this->validateSelect2UsersMultiple($field, $field_label);
+                } else {
+                    $this->validateMultipleValues($field, (int)$field_id, $field_label);
+                }
 
                 continue;
             }

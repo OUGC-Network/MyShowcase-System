@@ -124,7 +124,10 @@ class FieldValuesRepository
             );
         }
 
-        return array_map(static fn(array $row): string => (string)$row['field_data_id'], $rows);
+        return array_map(
+            static fn(array $row): string => (string)($row['field_data_id'] ?? $row['value_id'] ?? ''),
+            $rows
+        );
     }
 
     /**

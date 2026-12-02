@@ -17,13 +17,12 @@ use MyBB;
 use MyShowcase\Collection\Collection;
 use MyShowcase\Entity\EntryEntity;
 use MyShowcase\Repository\AttachmentsRepository;
-use MyShowcase\Service\EntriesManager;
 use MyShowcase\Service\AttachmentsManager;
 
 class SelectUsersField implements FieldsInterface
 {
     use FieldTrait;
-    use SingleFieldTrait;
+    use MultipleFieldTrait;
 
     public function __construct(
         public readonly array $field_definition,
@@ -34,5 +33,38 @@ class SelectUsersField implements FieldsInterface
         $this->attachments = new Collection();
 
         $this->selectable_values = new Collection();
+    }
+
+    public function valuesBuild(
+        AttachmentsManager $attachments_manager,
+        AttachmentsRepository $attachments_repository,
+        EntryEntity $entry,
+        int $collection_id,
+        array $input = []
+    ): void {
+        $this->user_value = $this->user_value_display = '';
+
+        if ($this->field_value === '') {
+            return;
+        }
+
+        $labels = [];
+
+        foreach ($this->valuesList() as $value) {
+            if (preg_match('/^\d+$/', (string)$value) !== 1) {
+                continue;
+            }
+
+            $user = get_user((int)$value);
+
+            if (!is_array($user) || empty($user['uid'])) {
+                continue;
+            }
+
+            $labels[] = htmlspecialchars_uni((string)$user['username']);
+        }
+
+        $this->user_value = implode($this->multipleConcatenator, $labels);
+        $this->user_value_display = $this->user_value;
     }
 }

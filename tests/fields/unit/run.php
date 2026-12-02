@@ -44,7 +44,10 @@ $check(MultipleChoiceUtil::isMultiple('select', '1') === true, 'select with the 
 $check(MultipleChoiceUtil::isMultiple('select', 0) === false, 'select with flag 0 takes one value');
 $check(MultipleChoiceUtil::isMultiple('radio', 1) === false, 'radio ignores the flag (D131)');
 $check(MultipleChoiceUtil::isMultiple('text', 1) === false, 'text ignores the flag (D131)');
-$check(MultipleChoiceUtil::isMultiple('select2_users', 1) === false, 'select2_users ignores the flag (D131)');
+$check(MultipleChoiceUtil::isMultiple('select2_users', 1) === true, 'select2_users with flag 1 takes several values');
+$check(MultipleChoiceUtil::isMultiple('select2_users', 0) === false, 'select2_users with flag 0 takes one value');
+$check(MultipleChoiceUtil::columnTypeFits('select2_users', 1, 'text') === true, 'select2_users multi fits text column');
+$check(MultipleChoiceUtil::columnTypeFits('select2_users', 0, 'int') === true, 'single select2_users keeps int column');
 
 // D197: a file field takes several files when its flag is 1; the cap is one constant (10)
 $check(MultipleChoiceUtil::isMultiple('file', 1) === true, 'a file field with flag 1 takes several files');
@@ -79,6 +82,12 @@ $sortedZero = MyShowcase\Repository\FieldValuesRepository::sortFieldDataIdsForDi
     ['field_data_id' => 40, 'display_order' => 0, 'option_display_order' => 1],
 ]);
 $check($sortedZero === ['40', '30'], 'all-zero display_order falls back to option display_order');
+
+$sortedUsers = MyShowcase\Repository\FieldValuesRepository::sortFieldDataIdsForDisplay([
+    ['value_id' => '2', 'display_order' => 2, 'option_display_order' => 0],
+    ['value_id' => '1', 'display_order' => 1, 'option_display_order' => 0],
+]);
+$check($sortedUsers === ['1', '2'], 'user ids without field_data use value_id and submission display_order');
 
 // Submission A,B,C with option display order B,A,C: cache B,A,C; display_order rows keep submission 1,2,3.
 $aligned = MyShowcase\Repository\FieldValuesRepository::alignMultiValueSaveRows([

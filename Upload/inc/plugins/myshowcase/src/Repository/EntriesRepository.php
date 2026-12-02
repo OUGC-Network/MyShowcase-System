@@ -157,9 +157,9 @@ class EntriesRepository
 
         if ($entry_ids !== []) {
             $query = $this->database->query(
-                "SELECT v.entry_id, v.field_id, v.display_order, d.field_data_id, d.display_order AS option_display_order " .
+                "SELECT v.entry_id, v.field_id, v.value_id, v.display_order, d.field_data_id, d.display_order AS option_display_order " .
                 "FROM {$this->database->table_prefix}myshowcase_field_values v " .
-                "INNER JOIN {$this->database->table_prefix}myshowcase_field_data d ON d.field_id=v.field_id AND d.value_id=v.value_id " .
+                "LEFT JOIN {$this->database->table_prefix}myshowcase_field_data d ON d.field_id=v.field_id AND d.value_id=v.value_id " .
                 "WHERE v.showcase_id='" . (int)$this->showcase->showcase_id . "' AND v.entry_id IN (" . implode(',', array_unique($entry_ids)) . ") " .
                 "AND v.field_id IN (" . implode(',', array_values($wanted)) . ") "
             );

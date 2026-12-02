@@ -712,7 +712,7 @@
                         $("#{{ field_data.field_key }}").select2({
                                 placeholder: "{{ lang.search_user }}",
                                 minimumInputLength: 2,
-                                multiple: false,
+                                multiple: {% if field_data.allow_multiple_values %}true{% else %}false{% endif %},
                                 allowClear: true,
                                 ajax: { // instead of writing the function to execute the request, we use Select2's convenient helper
                                         url: "{{ mybb.settings.bburl }}/xmlhttp.php?action=get_users",
