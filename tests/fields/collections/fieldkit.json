@@ -700,6 +700,24 @@
             "maximum_length": 10
         },
         {
+            "field_key": "fk_users_multi",
+            "label": "Select users (multi)",
+            "description": "",
+            "html_type": "select2_users",
+            "field_type": "text",
+            "is_enabled": 1,
+            "is_required": 0,
+            "display_order": 33,
+            "render_order": 33,
+            "display_in_create_update_page": 1,
+            "display_in_view_page": 1,
+            "display_in_main_page": 0,
+            "allowed_groups_fill": "all",
+            "allowed_groups_view": "all",
+            "allow_multiple_values": 1,
+            "maximum_length": 250
+        },
+        {
             "field_key": "fk_entries",
             "label": "Select entries",
             "description": "",

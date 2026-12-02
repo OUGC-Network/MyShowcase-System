@@ -935,6 +935,11 @@ def run(acp):
     # keep the path form (mode 0) and their expectations are unchanged.
     CTX.execute("update mybb_myshowcase_config set url_mode=0")
     fix('grants')  # rebuilds the config cache, so the forum side reads the mode the showcases now have
+    try:
+        import select2_users
+        select2_users.run(ok, q, one, sid, MEDIA, CTX.url, acp)
+    except Exception as exc:
+        ok(False, f'select2_users HTTP probes aborted: {type(exc).__name__}: {exc}')
     blog_fields()
     defaults(acp)
     field_deletion(acp)
